@@ -2,7 +2,7 @@
 
 `smpclient` implements the transport layer of the Simple Management Protocol.  This library can be
 used as a dependency in applications that use SMP over **serial (UART or USB)**, **Bluetooth (BLE)**,
-or **UDP** connections.  Some abstractions are provided for common routines like upgrading device
+**UDP**, or **Wirepas** connections.  Some abstractions are provided for common routines like upgrading device
 firmware.
 
 If you don't need a library with the transport layer implemented, then you might prefer to use
@@ -10,38 +10,45 @@ If you don't need a library with the transport layer implemented, then you might
 [here](https://docs.zephyrproject.org/latest/services/device_mgmt/smp_protocol.html).
 
 If you'd like an SMP CLI application instead of a library, then you should try
-[smpmgr](https://github.com/intercreate/smpmgr).
+[smpmgr](https://github.com/cthings-co/smpmgr).
 
 ## Install
 
-`smpclient` is [distributed by PyPI](https://pypi.org/project/smpclient/) and can be installed with `uv`, `pip`, and other dependency managers.
+Use the distribution name `cthingsco-smpclient` with `uv` or `pip`. The Python import remains `smpclient`.
 
-Build with all transports:
+Build with all transports supported on your platform:
 
 ```
-smpclient[all]
+cthingsco-smpclient[all]
 ```
 
 Or none (UDP transport only):
 
 ```
-smpclient
+cthingsco-smpclient
 ```
 
 Or build with only the transports you need:
 
 ```
-smpclient[serial] # Serial (UART, USB, CAN)
-smpclient[ble] # Bluetooth Low Energy
-smpclient[serial,ble] # Serial + BLE
+cthingsco-smpclient[serial] # Serial (UART, USB, CAN)
+cthingsco-smpclient[ble] # Bluetooth Low Energy
+cthingsco-smpclient[serial,ble] # Serial + BLE
+cthingsco-smpclient[wirepas] # Wirepas via a local Linux sink
 ```
 
 The UDP transport has no additional dependencies and is always available.
 
+### Wirepas transport
+
+Install this fork with `pip install 'cthingsco-smpclient[wirepas]'` on Linux with Python 3.11–3.13.
+Connect through a Wirepas sink service running on D-Bus. The client loads the
+native Wirepas dependencies when opening the connection.
+
 ## User Documentation
 
 Documentation is in the source code so that it is available to your editor.
-An online version is generated and available [here](https://intercreate.github.io/smpclient/).
+An online version is generated and available [here](https://cthings-co.github.io/smpclient/).
 
 ## Server Buffers & SMP Serial Fragmentation
 
@@ -128,7 +135,7 @@ so clients must fragment at ≤ 128 (smpclient's default). Don't change it.
 `fragmentation_strategy` chooses how it learns the buffer size — `Auto` (default, from
 MCUmgr params), `BufferSize` (named directly, when params are unavailable such as mcuboot
 serial recovery), or `BufferParams` (a constrained encoded line-buffer budget). See the
-[Serial transport API docs](https://intercreate.github.io/smpclient/transport/serial/)
+[Serial transport API docs](https://cthings-co.github.io/smpclient/transport/serial/)
 for when to use each.
 
 This is exercised against real native_sim / QEMU / mps2 Zephyr servers in the

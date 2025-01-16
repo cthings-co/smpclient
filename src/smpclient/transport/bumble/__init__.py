@@ -20,7 +20,7 @@ try:
 except ModuleNotFoundError as e:
     if e.name == "bumble":
         raise ImportError(
-            "Bumble transport requires the 'bumble' extra. Use smpclient[bumble]"
+            "Bumble transport requires the 'bumble' extra. Use cthingsco-smpclient[bumble]"
         ) from e
     raise
 
