@@ -16,7 +16,7 @@ If you'd like an SMP CLI application instead of a library, then you should try
 
 `smpclient` is [distributed by PyPI](https://pypi.org/project/smpclient/) and can be installed with `uv`, `pip`, and other dependency managers.
 
-Build with all transports:
+Build with all upstream transports:
 
 ```
 smpclient[all]
@@ -37,6 +37,12 @@ smpclient[serial,ble] # Serial + BLE
 ```
 
 The UDP transport has no additional dependencies and is always available.
+
+### Wirepas transport
+
+Install this fork with `pip install '.[wirepas]'` on Linux with Python 3.11–3.13.
+Connect through a Wirepas sink service running on D-Bus. The client loads the
+native Wirepas dependencies when opening the connection.
 
 ## User Documentation
 
