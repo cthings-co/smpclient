@@ -12,10 +12,10 @@ meet the specific needs of the product.
 Transports are optional extras.  Install only the transports you need, or all:
 
 ```
-smpclient[serial]
-smpclient[ble]
-smpclient[wirepas]
-smpclient[all]
+cthingsco-smpclient[serial]
+cthingsco-smpclient[ble]
+cthingsco-smpclient[wirepas]
+cthingsco-smpclient[all]
 ```
 
 The UDP transport has no additional dependencies and is always available.
@@ -32,7 +32,7 @@ The UDP transport has no additional dependencies and is always available.
 ### Examples
 
 Many usage examples are available on
-[GitHub](https://github.com/intercreate/smpclient/tree/main/examples)
+[GitHub](https://github.com/cthings-co/smpclient/tree/HEAD/examples)
 or in your local clone at `examples/`.
 
 """

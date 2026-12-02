@@ -1,7 +1,7 @@
 site_name: Simple Management Protocol (SMP) Client
 
-repo_name: intercreate/smpclient
-repo_url: https://github.com/intercreate/smpclient
+repo_name: cthings-co/smpclient
+repo_url: https://github.com/cthings-co/smpclient
 
 nav:
   - Home: index.md

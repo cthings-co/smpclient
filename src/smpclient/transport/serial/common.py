@@ -11,7 +11,7 @@ try:
 except ModuleNotFoundError as e:
     if e.name == "serial":
         raise ImportError(
-            "Serial transport requires the 'serial' extra. Use smpclient[serial]"
+            "Serial transport requires the 'serial' extra. Use cthingsco-smpclient[serial]"
         ) from e
     raise
 from typing_extensions import override

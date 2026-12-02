@@ -16,7 +16,9 @@ try:
     from bleak.backends.device import BLEDevice
 except ModuleNotFoundError as e:
     if e.name == "bleak":
-        raise ImportError("BLE transport requires the 'ble' extra. Use smpclient[ble]") from e
+        raise ImportError(
+            "BLE transport requires the 'ble' extra. Use cthingsco-smpclient[ble]"
+        ) from e
     raise
 from smp import header as smphdr
 from typing_extensions import override
