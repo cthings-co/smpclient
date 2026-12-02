@@ -2,7 +2,7 @@
 
 `smpclient` implements the transport layer of the Simple Management Protocol.  This library can be
 used as a dependency in applications that use SMP over **serial (UART or USB)**, **Bluetooth (BLE)**,
-or **UDP** connections.  Some abstractions are provided for common routines like upgrading device
+**UDP**, or **Wirepas** connections.  Some abstractions are provided for common routines like upgrading device
 firmware.
 
 If you don't need a library with the transport layer implemented, then you might prefer to use
@@ -16,7 +16,7 @@ If you'd like an SMP CLI application instead of a library, then you should try
 
 `smpclient` is [distributed by PyPI](https://pypi.org/project/smpclient/) and can be installed with `uv`, `pip`, and other dependency managers.
 
-Build with all upstream transports:
+Build with all transports supported on your platform:
 
 ```
 smpclient[all]
@@ -34,6 +34,7 @@ Or build with only the transports you need:
 smpclient[serial] # Serial (UART, USB, CAN)
 smpclient[ble] # Bluetooth Low Energy
 smpclient[serial,ble] # Serial + BLE
+smpclient[wirepas] # Wirepas via a local Linux sink
 ```
 
 The UDP transport has no additional dependencies and is always available.

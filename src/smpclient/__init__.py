@@ -14,6 +14,7 @@ Transports are optional extras.  Install only the transports you need, or all:
 ```
 smpclient[serial]
 smpclient[ble]
+smpclient[wirepas]
 smpclient[all]
 ```
 
@@ -26,6 +27,7 @@ The UDP transport has no additional dependencies and is always available.
 | Serial (UART, USB, CAN, ...) | ✅ | ✅ | ✅ |
 | Bluetooth Low Energy (BLE)  | ✅ | ✅ | ✅ |
 | UDP (Ethernet, Wi-Fi) | ✅ | ✅ | ✅ |
+| Wirepas (local D-Bus sink) | — | Python 3.11–3.13 | — |
 
 ### Examples
 

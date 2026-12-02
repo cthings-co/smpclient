@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Final
+from importlib import import_module
+from typing import Final, Protocol
 
 from smp import header as smphdr
 from typing_extensions import override
@@ -12,8 +13,20 @@ from typing_extensions import override
 from smpclient.exceptions import SMPClientException
 from smpclient.transport import SMPTransport, SMPTransportDisconnected
 
-if TYPE_CHECKING:
-    from wsctrl.sink_ctrl import SinkController, WirepasResponse
+
+class _WirepasResponse(Protocol):
+    src: int
+    src_ep: int
+    dst_ep: int
+    payload: bytes
+
+
+class _Sink(Protocol):
+    """The wsctrl operations needed by this transport."""
+
+    def initialize_sink(self) -> None: ...
+    def send(self, payload_coded: bytes) -> None: ...
+    async def async_receive(self) -> _WirepasResponse: ...
 
 
 class SMPWirepasTransportException(SMPClientException):
@@ -38,7 +51,7 @@ class SMPWirepasTransport(SMPTransport):
     WIREPAS_CMESH_FOTA_ENDPOINT_DST = 84
 
     def __init__(self, mtu: int = 512) -> None:
-        self._client: SinkController | None = None
+        self._client: _Sink | None = None
         self._address: int | None = None
         self._request_lock = asyncio.Lock()
         if mtu != 512:
@@ -49,31 +62,46 @@ class SMPWirepasTransport(SMPTransport):
     async def connect(self, address: str | int, timeout_s: float) -> None:
         # Loading wsctrl also loads native D-Bus support. Keep this optional
         # until a real Wirepas connection is requested.
-        from wsctrl.sink_ctrl import SinkController
+        node = int(address)
+        if not 0 <= node <= 0xFFFFFFFF:
+            raise ValueError("Wirepas node address must fit in an unsigned 32-bit integer")
 
-        # Address is uint32_t
-        self._address = int(address) & 0xFFFFFFFF
-        self._client = SinkController(
-            self._address,
+        try:
+            controller = import_module("wsctrl.sink_ctrl").SinkController
+        except ModuleNotFoundError as e:
+            if e.name not in ("wsctrl", "wsctrl.sink_ctrl"):
+                raise
+            raise ModuleNotFoundError(
+                "Install the 'wirepas' extra on Linux with Python 3.11–3.13"
+            ) from e
+
+        client: _Sink = controller(
+            node,
             ep_src=self.WIREPAS_CMESH_FOTA_ENDPOINT_SRC,
             ep_dst=self.WIREPAS_CMESH_FOTA_ENDPOINT_DST,
         )
-        self._client.initialize_sink()
+        client.initialize_sink()
+        self._client = client
+        self._address = node
+        self._smp_server_transport_buffer_size = None
 
     @override
     async def disconnect(self) -> None:
         # The sink service is shared by other D-Bus clients.
         self._client = None
         self._address = None
+        self._smp_server_transport_buffer_size = None
 
     @override
     async def send(self, data: bytes) -> None:
         if self._client is None:
             raise SMPTransportDisconnected("Wirepas transport is not connected")
-        logger.debug(f"Sending {len(data)} bytes")
-        for offset in range(0, len(data), self.mtu):
-            self._client.send(data[offset : offset + self.mtu])
-        logger.debug(f"Sent {len(data)} bytes")
+        if len(data) > self.max_unencoded_size:
+            raise SMPClientException(
+                f"Wirepas SMP request is {len(data)} bytes; maximum is {self.max_unencoded_size}"
+            )
+        self._client.send(data)
+        logger.debug("Sent %d bytes", len(data))
 
     @override
     async def receive(self) -> bytes:
@@ -103,7 +131,7 @@ class SMPWirepasTransport(SMPTransport):
         logger.debug(f"Finished receiving message of length {message_length} B")
         return bytes(message)
 
-    async def _receive_from_peer(self) -> WirepasResponse:
+    async def _receive_from_peer(self) -> _WirepasResponse:
         if self._client is None:
             raise SMPTransportDisconnected("Wirepas transport is not connected")
         while True:
@@ -139,3 +167,9 @@ class SMPWirepasTransport(SMPTransport):
     @override
     def mtu(self) -> int:
         return self._mtu
+
+    @property
+    @override
+    def max_unencoded_size(self) -> int:
+        """A WMB receives one complete SMP request per Wirepas message."""
+        return min(self.mtu, super().max_unencoded_size)

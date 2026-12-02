@@ -20,6 +20,12 @@ jobs:
 
       - uses: astral-sh/setup-uv@v8.1.0
 
+      - name: Install native Wirepas dependencies
+        if: runner.os == 'Linux' && contains(fromJSON('["3.11","3.12","3.13"]'), matrix.python-version)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libgirepository-2.0-dev libsystemd-dev pkg-config
+
       - run: uv run --python ${{ matrix.python-version }} camas
 
       - run: uv build
@@ -68,7 +74,15 @@ jobs:
             expect-ble: fail
             expect-bumble: fail
             expect-hci-firmware: pass
+          - name: wirepas-only
+            extras: "[wirepas]"
+            expect-serial: fail
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: fail
+            expect-wirepas: pass
           - name: all
+            expect-wirepas: pass
             extras: "[all]"
             expect-serial: pass
             expect-ble: pass
@@ -82,7 +96,28 @@ jobs:
 
       - uses: astral-sh/setup-uv@v8.1.0
 
-      - run: uv venv && uv pip install .${{ matrix.extras }}
+      - name: Install native Wirepas dependencies
+        if: matrix.expect-wirepas == 'pass'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libgirepository-2.0-dev libsystemd-dev pkg-config
+
+      - run: uv venv --python 3.12 && uv pip install .${{ matrix.extras }}
+
+      - name: Check optional Wirepas backend
+        env:
+          EXPECT_WIREPAS: ${{ matrix.expect-wirepas || 'fail' }}
+        run: |
+          .venv/bin/python - <<'PYTHON'
+          import os
+          from importlib.util import find_spec
+          from smpclient.transport.wirepas import SMPWirepasTransport
+
+          if os.environ["EXPECT_WIREPAS"] == "pass":
+              from wsctrl.sink_ctrl import SinkController
+          else:
+              assert find_spec("wsctrl") is None
+          PYTHON
 
       - name: serial transport should ${{ matrix.expect-serial }}
         run: |
