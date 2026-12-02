@@ -1,7 +1,7 @@
 name: Test Docs Build
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/**']
   pull_request:
     branches: [main]
 
@@ -14,8 +14,13 @@ jobs:
           fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: false
 
       - name: Build docs
+        env:
+          # The locked Material theme targets MkDocs 1.x.
+          NO_MKDOCS_2_WARNING: "1"
         run: |
           uv run --group doc python docs/_generate_requests_docstrings.py
-          uv run --group doc mkdocs build
+          uv run --locked --group doc mkdocs build --strict

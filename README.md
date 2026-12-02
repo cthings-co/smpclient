@@ -187,3 +187,9 @@ uv run camas all
 ```
 git config core.hooksPath .githooks
 ```
+
+## Package releases
+
+Push a `vX.Y.Z` tag to publish the wheel and source archive to PyPI and create a GitHub release.
+Use `vX.Y.ZaN`, `vX.Y.ZbN`, or `vX.Y.ZrcN` for TestPyPI and a GitHub prerelease.
+Configure the repository secrets `PYPI_PROD` and `PYPI_DEV` for the corresponding indexes.
