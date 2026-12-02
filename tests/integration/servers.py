@@ -237,7 +237,7 @@ def _load_fixtures() -> tuple[ServerFixture, ...]:
     return tuple(sorted(fixtures, key=lambda f: f.id))
 
 
-_WRITE_CHUNK_BYTES: Final = 64
+_WRITE_CHUNK_BYTES: Final = 1
 _WRITE_CHUNK_PAUSE_S: Final = 0.001
 _WRITE_TIMEOUT_S: Final = 5.0
 """Bounds a chunk write, and must be non-zero.
@@ -258,12 +258,10 @@ class _SocketChardev(_SocketSerial):
 class _PacedSocketChardev(_SocketChardev):
     """A socket chardev that paces its writes the way a real serial link does.
 
-    A real UART paces the client -- bytes leave at the baud rate, so the server's RX pool
-    drains about as fast as it fills.  A socket chardev has no pacing at all: an SMP
-    message arrives as one instant burst, and a server still busy flashing the previous
-    chunk silently drops the overflow.  The raw protocol is length-prefixed with no
-    delimiter or CRC, so nothing recovers -- the server waits forever for a message whose
-    tail never arrived and the request times out.
+    A real UART delivers one byte at a time. Even with a pause between 64-byte
+    socket writes, a 1024-byte MCUboot upload can stall partway through on mps2.
+    Space individual bytes so the guest has time to service its receive path.
+    A raw message has no delimiter that would let the peer resynchronize.
 
     Only the raw transport wants this.  `SMPSerialTransport` already writes one small
     base64 line packet at a time, which paces it well enough, and pacing it *further*
@@ -273,6 +271,18 @@ class _PacedSocketChardev(_SocketChardev):
     The pause must be wall-clock: an `asyncio.sleep(0)` yield between chunks measured no
     better than no pacing at all, because the guest needs real time on a real CPU.
     """
+
+    _socket: socket.socket  # Established by pyserial's socket:// backend.
+
+    @override
+    def open(self) -> None:
+        super().open()
+        # Nagle can coalesce paced writes while the peer delays its TCP ACK.
+        try:
+            self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            self.close()
+            raise
 
     @override
     def write(self, b: ReadableBuffer, /) -> int:
