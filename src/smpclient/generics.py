@@ -7,13 +7,15 @@ from smp import header as smphdr
 from smp import message as smpmessage
 from typing_extensions import TypeIs
 
-TEr1 = TypeVar("TEr1", bound=smperror.ErrorV1)
+TEr1 = TypeVar("TEr1", bound=smperror.ErrorV1, covariant=True)
 """Type of SMP Error V1."""
 
-TEr2 = TypeVar("TEr2", bound=smperror.ErrorV2)
+TEr2 = TypeVar("TEr2", bound=smperror.ErrorV2, covariant=True)
 """Type of SMP Error V2."""
 
-TRep = TypeVar("TRep", bound=Union[smpmessage.ReadResponse, smpmessage.WriteResponse])
+SuccessResponse = Union[smpmessage.ReadResponse, smpmessage.WriteResponse]
+
+TRep = TypeVar("TRep", bound=SuccessResponse, covariant=True)
 """Type of successful SMP Response (ReadResponse or WriteResponse)."""
 
 
@@ -32,9 +34,14 @@ class SMPRequest(Protocol[TRep, TEr1, TEr2]):
     ```
     """
 
-    _Response: type[TRep]
-    _ErrorV1: type[TEr1]
-    _ErrorV2: type[TEr2]
+    @property
+    def _Response(self) -> type[TRep]: ...
+
+    @property
+    def _ErrorV1(self) -> type[TEr1]: ...
+
+    @property
+    def _ErrorV2(self) -> type[TEr2]: ...
 
     @property
     def BYTES(self) -> bytes:  # pragma: no cover
@@ -45,7 +52,9 @@ class SMPRequest(Protocol[TRep, TEr1, TEr2]):
         ...
 
 
-def error_v1(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[smperror.ErrorV1]:
+def error_v1(
+    response: smperror.ErrorV1 | smperror.ErrorV2 | SuccessResponse,
+) -> TypeIs[smperror.ErrorV1]:
     """`TypeIs` that returns `True` if the `response` is an `ErrorV1`.
 
     Args:
@@ -57,7 +66,7 @@ def error_v1(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[smperror.ErrorV
     return response.RESPONSE_TYPE == smpmessage.ResponseType.ERROR_V1
 
 
-def error_v2(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[TEr2]:
+def error_v2(response: smperror.ErrorV1 | TEr2 | SuccessResponse) -> TypeIs[TEr2]:
     """`TypeIs` that returns `True` if the `response` is an `ErrorV2`.
 
     Args:
@@ -69,7 +78,7 @@ def error_v2(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[TEr2]:
     return response.RESPONSE_TYPE == smpmessage.ResponseType.ERROR_V2
 
 
-def error(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[smperror.ErrorV1 | TEr2]:
+def error(response: smperror.ErrorV1 | TEr2 | SuccessResponse) -> TypeIs[smperror.ErrorV1 | TEr2]:
     """`TypeIs` that returns `True` if the `response` is an `ErrorV1` or `ErrorV2`.
 
     Args:
@@ -81,7 +90,7 @@ def error(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[smperror.ErrorV1 |
     return error_v1(response) or error_v2(response)
 
 
-def success(response: smperror.ErrorV1 | TEr2 | TRep) -> TypeIs[TRep]:
+def success(response: smperror.ErrorV1 | smperror.ErrorV2 | TRep) -> TypeIs[TRep]:
     """`TypeIs` that returns `True` if the `response` is a successful `Response`.
 
     Args:
