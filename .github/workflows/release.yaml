@@ -30,7 +30,7 @@ jobs:
 
       - name: Build and check distributions
         run: |
-          uv build
+          uv build --no-sources
           uvx twine check --strict dist/*
 
       - name: Test the installed wheel
@@ -46,17 +46,8 @@ jobs:
         id: tag
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
-          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            channel=pypi
-          elif [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(a|b|rc)[0-9]+$ ]]; then
-            channel=testpypi
-          else
-            echo "Expected vX.Y.Z or vX.Y.Z{a,b,rc}N" >&2
-            exit 1
-          fi
           version=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("cthingsco-smpclient"))')
-          [[ "$version" == "${GITHUB_REF_NAME#v}" ]]
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          .github/scripts/check-release-tag.sh "$version"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -66,9 +57,176 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
 
-  publish:
+  transport-extras:
     needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no-extras
+            extras: ""
+            expect-serial: fail
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: fail
+          - name: serial-only
+            extras: "[serial]"
+            expect-serial: pass
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: fail
+          - name: ble-only
+            extras: "[ble]"
+            expect-serial: fail
+            expect-ble: pass
+            expect-bumble: fail
+            expect-hci-firmware: fail
+          - name: bumble-only
+            extras: "[bumble]"
+            # bumble depends on pyserial-asyncio, which transitively installs
+            # pyserial — so the serial transport import happens to succeed too.
+            expect-serial: pass
+            expect-ble: fail
+            expect-bumble: pass
+            expect-hci-firmware: fail
+          - name: hci-firmware-only
+            extras: "[hci_firmware]"
+            expect-serial: fail
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: pass
+          - name: wirepas-only
+            extras: "[wirepas]"
+            expect-serial: fail
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: fail
+            expect-wirepas: pass
+          - name: wirepas-python-3.14
+            python: '3.14'
+            extras: "[wirepas]"
+            expect-serial: fail
+            expect-ble: fail
+            expect-bumble: fail
+            expect-hci-firmware: fail
+          - name: all
+            expect-wirepas: pass
+            extras: "[all]"
+            expect-serial: pass
+            expect-ble: pass
+            expect-bumble: pass
+            expect-hci-firmware: pass
+    name: transport-extras (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: false
+
+      - name: Install native Wirepas dependencies
+        if: matrix.expect-wirepas == 'pass'
+        run: .github/scripts/install-wirepas-deps.sh
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Install the release wheel from outside the checkout
+        env:
+          EXTRA: ${{ matrix.extras }}
+          PYTHON_VERSION: ${{ matrix.python || '3.12' }}
+        run: |
+          uv venv --seed --python "$PYTHON_VERSION"
+          wheel=("$GITHUB_WORKSPACE"/dist/*.whl)
+          cd "$RUNNER_TEMP"
+          PIP_CONFIG_FILE=/dev/null "$GITHUB_WORKSPACE/.venv/bin/python" -m pip --isolated install \
+            --no-cache-dir --index-url https://pypi.org/simple "${wheel[0]}$EXTRA"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pip check
+
+      - name: Check optional Wirepas backend
+        run: |
+          if [ "${{ matrix.expect-wirepas }}" = "pass" ]; then
+            .venv/bin/python -c "from wsctrl.sink_ctrl import SinkController"
+          else
+            .venv/bin/python -c "from importlib.util import find_spec; assert find_spec('wsctrl') is None"
+          fi
+
+      - name: Check connection error on unsupported Python
+        if: matrix.python == '3.14'
+        run: |
+          .venv/bin/python - <<'PYTHON'
+          import asyncio
+          from smpclient.transport.wirepas import SMPWirepasTransport
+
+          try:
+              asyncio.run(SMPWirepasTransport().connect(22, 1))
+          except ModuleNotFoundError as error:
+              assert "wirepas" in str(error) and "3.11–3.13" in str(error), error
+          else:
+              raise SystemExit("Unexpected Wirepas connection on Python 3.14")
+          PYTHON
+
+      - name: serial transport should ${{ matrix.expect-serial }}
+        run: |
+          if [ "${{ matrix.expect-serial }}" = "pass" ]; then
+            .venv/bin/python -c "from smpclient.transport.serial import SMPSerialTransport"
+          else
+            ! .venv/bin/python -c "from smpclient.transport.serial import SMPSerialTransport" 2>/dev/null
+          fi
+
+      - name: ble transport should ${{ matrix.expect-ble }}
+        run: |
+          if [ "${{ matrix.expect-ble }}" = "pass" ]; then
+            .venv/bin/python -c "from smpclient.transport.ble import SMPBLETransport"
+          else
+            ! .venv/bin/python -c "from smpclient.transport.ble import SMPBLETransport" 2>/dev/null
+          fi
+
+      - name: bumble transport should ${{ matrix.expect-bumble }}
+        run: |
+          if [ "${{ matrix.expect-bumble }}" = "pass" ]; then
+            .venv/bin/python -c "from smpclient.transport.bumble import SMPBumbleTransport"
+          else
+            ! .venv/bin/python -c "from smpclient.transport.bumble import SMPBumbleTransport" 2>/dev/null
+          fi
+
+      - name: hci firmware should ${{ matrix.expect-hci-firmware }}
+        run: |
+          if [ "${{ matrix.expect-hci-firmware }}" = "pass" ]; then
+            .venv/bin/python -c "from smpclient.transport.firmware.hci import firmware; assert firmware.nrf52840dk_default.HEX_PATH.is_file()"
+          else
+            ! .venv/bin/python -c "from smpclient.transport.firmware.hci import firmware" 2>/dev/null
+          fi
+
+      - name: udp transport should pass
+        run: .venv/bin/python -c "from smpclient.transport.udp import SMPUDPTransport"
+
+  publish:
+    needs: [build, transport-extras]
     if: needs.build.outputs.channel != ''
+    runs-on: ubuntu-24.04
+    environment:
+      name: ${{ needs.build.outputs.channel }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Publish using the environment's trusted publisher
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ needs.build.outputs.channel == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+
+  github-release:
+    needs: [build, publish]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -78,16 +236,6 @@ jobs:
         with:
           name: dist
           path: dist
-
-      - uses: astral-sh/setup-uv@v8.1.0
-        with:
-          enable-cache: false
-
-      - name: Publish the distributions
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets[needs.build.outputs.channel == 'pypi' && 'PYPI_PROD' || 'PYPI_DEV'] }}
-          UV_PUBLISH_URL: ${{ needs.build.outputs.channel == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
-        run: uv publish --trusted-publishing never dist/*.whl dist/*.tar.gz
 
       - name: Sign release distributions
         uses: sigstore/gh-action-sigstore-python@v3.5.0
@@ -110,7 +258,7 @@ jobs:
 
   publish-docs:
     name: Publish documentation to GitHub Pages
-    needs: [build, publish]
+    needs: [build, github-release]
     if: needs.build.outputs.channel == 'pypi'
     runs-on: ubuntu-latest
 
@@ -137,4 +285,4 @@ jobs:
           NO_MKDOCS_2_WARNING: "1"
         run: |
           uv run --group doc python docs/_generate_requests_docstrings.py
-          uv run --group doc mike deploy --push --update-aliases "$GITHUB_REF_NAME" latest
+          uv run --group doc mike deploy --push --update-aliases "${GITHUB_REF_NAME#v}" latest

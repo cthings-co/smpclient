@@ -10,7 +10,7 @@ jobs:
   lint-and-test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-26-intel, windows-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest, macos-latest, macos-26-intel, windows-latest, ubuntu-24.04-arm]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -37,116 +37,6 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.whl
-
-  transport-extras:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - name: no-extras
-            extras: ""
-            expect-serial: fail
-            expect-ble: fail
-            expect-bumble: fail
-            expect-hci-firmware: fail
-          - name: serial-only
-            extras: "[serial]"
-            expect-serial: pass
-            expect-ble: fail
-            expect-bumble: fail
-            expect-hci-firmware: fail
-          - name: ble-only
-            extras: "[ble]"
-            expect-serial: fail
-            expect-ble: pass
-            expect-bumble: fail
-            expect-hci-firmware: fail
-          - name: bumble-only
-            extras: "[bumble]"
-            # bumble depends on pyserial-asyncio, which transitively installs
-            # pyserial — so the serial transport import happens to succeed too.
-            expect-serial: pass
-            expect-ble: fail
-            expect-bumble: pass
-            expect-hci-firmware: fail
-          - name: hci-firmware-only
-            extras: "[hci_firmware]"
-            expect-serial: fail
-            expect-ble: fail
-            expect-bumble: fail
-            expect-hci-firmware: pass
-          - name: wirepas-only
-            extras: "[wirepas]"
-            expect-serial: fail
-            expect-ble: fail
-            expect-bumble: fail
-            expect-hci-firmware: fail
-            expect-wirepas: pass
-          - name: all
-            expect-wirepas: pass
-            extras: "[all]"
-            expect-serial: pass
-            expect-ble: pass
-            expect-bumble: pass
-            expect-hci-firmware: pass
-    name: transport-extras (${{ matrix.name }})
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: astral-sh/setup-uv@v8.1.0
-        with:
-          enable-cache: false
-
-      - name: Install native Wirepas dependencies
-        if: matrix.expect-wirepas == 'pass'
-        run: .github/scripts/install-wirepas-deps.sh
-
-      - run: uv venv --python 3.12 && uv pip install .${{ matrix.extras }}
-
-      - name: Check optional Wirepas backend
-        run: |
-          if [ "${{ matrix.expect-wirepas }}" = "pass" ]; then
-            .venv/bin/python -c "from wsctrl.sink_ctrl import SinkController"
-          else
-            .venv/bin/python -c "from importlib.util import find_spec; assert find_spec('wsctrl') is None"
-          fi
-
-      - name: serial transport should ${{ matrix.expect-serial }}
-        run: |
-          if [ "${{ matrix.expect-serial }}" = "pass" ]; then
-            .venv/bin/python -c "from smpclient.transport.serial import SMPSerialTransport"
-          else
-            ! .venv/bin/python -c "from smpclient.transport.serial import SMPSerialTransport" 2>/dev/null
-          fi
-
-      - name: ble transport should ${{ matrix.expect-ble }}
-        run: |
-          if [ "${{ matrix.expect-ble }}" = "pass" ]; then
-            .venv/bin/python -c "from smpclient.transport.ble import SMPBLETransport"
-          else
-            ! .venv/bin/python -c "from smpclient.transport.ble import SMPBLETransport" 2>/dev/null
-          fi
-
-      - name: bumble transport should ${{ matrix.expect-bumble }}
-        run: |
-          if [ "${{ matrix.expect-bumble }}" = "pass" ]; then
-            .venv/bin/python -c "from smpclient.transport.bumble import SMPBumbleTransport"
-          else
-            ! .venv/bin/python -c "from smpclient.transport.bumble import SMPBumbleTransport" 2>/dev/null
-          fi
-
-      - name: hci firmware should ${{ matrix.expect-hci-firmware }}
-        run: |
-          if [ "${{ matrix.expect-hci-firmware }}" = "pass" ]; then
-            .venv/bin/python -c "from smpclient.transport.firmware.hci import firmware; assert firmware.nrf52840dk_default.HEX_PATH.is_file()"
-          else
-            ! .venv/bin/python -c "from smpclient.transport.firmware.hci import firmware" 2>/dev/null
-          fi
-
-      - name: udp transport should pass
-        run: .venv/bin/python -c "from smpclient.transport.udp import SMPUDPTransport"
 
   coverage:
     runs-on: ubuntu-latest
