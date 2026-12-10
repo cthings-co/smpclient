@@ -1,7 +1,7 @@
 """Tests for `smpclient.transport.firmware.hci`.
 
 These only run when the optional `[hci_firmware]` extra is installed (provided
-by the dev group via `smpclient[all]`).  When `zephyr_4_4_0_hci` isn't on the
+by the dev group via `cthingsco-smpclient[all]`).  When `zephyr_4_4_0_hci` isn't on the
 import path the whole module is skipped.
 """
 

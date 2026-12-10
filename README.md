@@ -1,8 +1,18 @@
 # Simple Management Protocol (SMP) Client
 
+> CTHINGS.CO maintains `cthingsco-smpclient` as an independent fork of
+> [upstream SMP Client](https://github.com/intercreate/smpclient).
+> We follow upstream releases and add Wirepas transport so applications can
+> manage devices through a local Wirepas sink.
+> We publish this package from the [`wmbc` branch](https://github.com/cthings-co/smpclient/tree/wmbc).
+>
+> We accept only issues specific to the Wirepas transport in
+> [this fork’s tracker](https://github.com/cthings-co/smpclient/issues).
+> Report general SMP Client issues [upstream](https://github.com/intercreate/smpclient/issues).
+
 `smpclient` implements the transport layer of the Simple Management Protocol.  This library can be
 used as a dependency in applications that use SMP over **serial (UART or USB)**, **Bluetooth (BLE)**,
-or **UDP** connections.  Some abstractions are provided for common routines like upgrading device
+**UDP**, or **Wirepas** connections.  Some abstractions are provided for common routines like upgrading device
 firmware.
 
 If you don't need a library with the transport layer implemented, then you might prefer to use
@@ -10,38 +20,48 @@ If you don't need a library with the transport layer implemented, then you might
 [here](https://docs.zephyrproject.org/latest/services/device_mgmt/smp_protocol.html).
 
 If you'd like an SMP CLI application instead of a library, then you should try
-[smpmgr](https://github.com/intercreate/smpmgr).
+[smpmgr](https://github.com/cthings-co/smpmgr/tree/wmbc).
 
 ## Install
 
-`smpclient` is [distributed by PyPI](https://pypi.org/project/smpclient/) and can be installed with `uv`, `pip`, and other dependency managers.
+Use the distribution name `cthingsco-smpclient` with `uv` or `pip`. The Python import remains `smpclient`.
 
-Build with all transports:
+Build with all transports supported on your platform:
 
 ```
-smpclient[all]
+cthingsco-smpclient[all]
 ```
 
 Or none (UDP transport only):
 
 ```
-smpclient
+cthingsco-smpclient
 ```
 
 Or build with only the transports you need:
 
 ```
-smpclient[serial] # Serial (UART, USB, CAN)
-smpclient[ble] # Bluetooth Low Energy
-smpclient[serial,ble] # Serial + BLE
+cthingsco-smpclient[serial] # Serial (UART, USB, CAN)
+cthingsco-smpclient[ble] # Bluetooth Low Energy
+cthingsco-smpclient[serial,ble] # Serial + BLE
+cthingsco-smpclient[wirepas] # Wirepas via a local Linux sink
 ```
 
 The UDP transport has no additional dependencies and is always available.
 
+### Wirepas transport
+
+On Linux with Python 3.11–3.13, run `pip install 'cthingsco-smpclient[wirepas]'`
+or install a local checkout with `pip install '.[wirepas]'`.
+Connect through a Wirepas sink service running on D-Bus. The client loads the
+native Wirepas dependencies when opening the connection.
+The [Wirepas guide](https://github.com/cthings-co/smpclient/blob/wmbc/docs/transport/wirepas.md) covers sink selection and optional
+CSMA-CA routing.
+
 ## User Documentation
 
 Documentation is in the source code so that it is available to your editor.
-An online version is generated and available [here](https://intercreate.github.io/smpclient/).
+Browse the [documentation sources](https://github.com/cthings-co/smpclient/tree/wmbc/docs).
 
 ## Server Buffers & SMP Serial Fragmentation
 
@@ -128,7 +148,7 @@ so clients must fragment at ≤ 128 (smpclient's default). Don't change it.
 `fragmentation_strategy` chooses how it learns the buffer size — `Auto` (default, from
 MCUmgr params), `BufferSize` (named directly, when params are unavailable such as mcuboot
 serial recovery), or `BufferParams` (a constrained encoded line-buffer budget). See the
-[Serial transport API docs](https://intercreate.github.io/smpclient/transport/serial/)
+[Serial transport API docs](https://github.com/cthings-co/smpclient/blob/wmbc/docs/transport/serial.md)
 for when to use each.
 
 This is exercised against real native_sim / QEMU / mps2 Zephyr servers in the
@@ -139,7 +159,7 @@ putting ~1.37× `buf_size` encoded bytes on the wire, across the buffer-size mat
 
 > Assumes that you've already [setup your development environment](#development-environment-setup).
 
-Tasks are defined in [`tasks.py`](tasks.py) and run with [camas](https://github.com/JPHutchins/camas) — the same definitions drive local development and CI, so running a task locally reproduces CI exactly. Run `uv run camas --list` to see every task.
+Tasks are defined in [`tasks.py`](https://github.com/cthings-co/smpclient/blob/wmbc/tasks.py) and run with [camas](https://github.com/JPHutchins/camas) — the same definitions drive local development and CI, so running a task locally reproduces CI exactly. Run `uv run camas --list` to see every task.
 
 1. run `uv sync` when pulling in new changes
 2. run `uv run camas fix` after making changes (fast)
@@ -180,3 +200,20 @@ uv run camas all
 ```
 git config core.hooksPath .githooks
 ```
+
+## Package releases
+
+CI installs the locally built wheel with pip and resolves its extras from PyPI.
+On supported Linux interpreters, the Wirepas extra requires `wsctrl>=1.0.3,<2`.
+
+Configure a GitHub tag ruleset for `v*` that restricts tag creation, updates
+and deletion to release maintainers. Create the `pypi` and `testpypi`
+environments, restrict deployments to release tags, require a reviewer and
+prevent self-review. Register `cthings-co/smpclient`, workflow `release.yaml`
+and the matching environment as a trusted publisher on each index.
+
+Merge the package changes into [`wmbc`](https://github.com/cthings-co/smpclient/tree/wmbc)
+before tagging a release there. Use `vX.Y.ZaN`, `vX.Y.ZbN` or
+`vX.Y.ZrcN` for TestPyPI and a GitHub prerelease. Use `vX.Y.Z` for PyPI
+and the GitHub release. Stable documentation deploys under `X.Y.Z` with
+the `latest` alias.
