@@ -151,7 +151,7 @@ def test_mtu() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "address", [False, 0, -1, 0x80000000, 0x80FFFFFF, 0xFFFFFFFE, 0xFFFFFFFF, 0x100000000]
+    "address", [True, False, 0, -1, 0x80000000, 0x80FFFFFF, 0xFFFFFFFE, 0xFFFFFFFF, 0x100000000]
 )
 async def test_invalid_node_is_rejected_before_opening_sink(
     monkeypatch: pytest.MonkeyPatch, address: int
@@ -243,3 +243,143 @@ async def test_disconnect_wakes_receiver(transport: ConnectedTransport) -> None:
     await transport.transport.disconnect()
     with pytest.raises(SMPTransportDisconnected):
         await asyncio.wait_for(waiting, 1)
+
+
+@pytest.mark.asyncio
+async def test_partial_reply_survives_cancelled_receive(transport: ConnectedTransport) -> None:
+    client, queue, _ = transport
+    request = EchoWrite(d="fragmented")
+    reply = request._Response(r=request.d, sequence=request.header.sequence).BYTES
+    queue.put_nowait(Packet(reply[:10]))
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(client.receive(), 0.02)
+    queue.put_nowait(Packet(reply[10:]))
+    assert await asyncio.wait_for(client.receive(), 1) == reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_tail", [b"x", bytes([255]) * 10, b"", None])
+async def test_incomplete_timed_out_reply_allows_next_request(
+    transport: ConnectedTransport, old_tail: bytes | None
+) -> None:
+    client, queue, _ = transport
+    old = EchoWrite(d="old")
+    prefix = bytes(replace(old._Response(r=old.d, sequence=old.header.sequence).header, length=64))
+    queue.put_nowait(Packet(prefix))
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(client.send_and_receive(old.BYTES), 0.05)
+    if old_tail is not None:
+        queue.put_nowait(Packet(old_tail))
+    queue.put_nowait(Packet(prefix))  # delayed header with no continuation
+    new = EchoWrite(d="fresh")
+    reply = new._Response(r=new.d, sequence=new.header.sequence).BYTES
+    queue.put_nowait(Packet(reply))
+    assert await asyncio.wait_for(client.send_and_receive(new.BYTES), 1) == reply
+
+
+@pytest.mark.asyncio
+async def test_late_constructor_does_not_initialize_abandoned_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    abandoned, current = MagicMock(), MagicMock()
+
+    def create(node: int, **kwargs: int) -> MagicMock:
+        if node == 21:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+            return abandoned
+        return current
+
+    monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=create))
+    value = SMPWirepasTransport()
+    first = asyncio.create_task(value.connect(21, 0.1))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        with pytest.raises(asyncio.TimeoutError):
+            await first
+    finally:
+        release.set()
+    await value.connect(22, 2)
+    abandoned.initialize_sink.assert_not_called()
+    abandoned.deinitialize_sink.assert_not_called()
+    current.initialize_sink.assert_called_once_with()
+    await value.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_waits_for_reader_cleanup(transport: ConnectedTransport) -> None:
+    client, _, _ = transport
+    started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def read() -> Packet:
+        started.set()
+        try:
+            await asyncio.Future[None]()
+        finally:
+            cancelled.set()
+            await release.wait()
+        raise AssertionError("cancelled reader resumed")
+
+    assert client._client is not None
+    sink = MagicMock()
+    sink.async_receive = read
+    client._client = sink
+    reader = asyncio.create_task(client.receive())
+    await asyncio.wait_for(started.wait(), 1)
+    disconnect = asyncio.create_task(client.disconnect())
+    try:
+        await asyncio.wait_for(cancelled.wait(), 1)
+        assert not disconnect.done()
+    finally:
+        release.set()
+    await asyncio.wait_for(disconnect, 1)
+    with pytest.raises(SMPTransportDisconnected):
+        await reader
+
+
+@pytest.mark.asyncio
+async def test_missing_native_library_reports_actual_missing_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_backend(name: str) -> None:
+        raise ModuleNotFoundError("No module named 'gi'", name="gi")
+
+    monkeypatch.setattr("smpclient.transport.wirepas.import_module", missing_backend)
+    with pytest.raises(ModuleNotFoundError) as error:
+        await SMPWirepasTransport().connect(21, 1)
+    assert error.value.name == "gi"
+
+
+@pytest.mark.asyncio
+async def test_disconnect_invalidates_queued_senders_and_receivers(
+    transport: ConnectedTransport,
+) -> None:
+    client, _, send = transport
+    entered, finish = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def hold(data: bytes) -> None:
+        loop.call_soon_threadsafe(entered.set)
+        assert finish.wait(5)
+
+    send.side_effect = hold
+    request = EchoWrite(d="first")
+    active = asyncio.create_task(client.send_and_receive(request.BYTES))
+    await asyncio.wait_for(entered.wait(), 2)
+    queued = [
+        asyncio.create_task(client.send(b"queued")),
+        asyncio.create_task(client.send_and_receive(request.BYTES)),
+        asyncio.create_task(client.receive()),
+        asyncio.create_task(client.receive()),
+    ]
+    try:
+        await asyncio.sleep(0)
+        await asyncio.wait_for(client.disconnect(), 1)
+    finally:
+        finish.set()
+    results = await asyncio.wait_for(asyncio.gather(active, *queued, return_exceptions=True), 2)
+    assert all(isinstance(result, SMPTransportDisconnected) for result in results)
+    send.assert_called_once_with(request.BYTES)

@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from importlib import import_module
-from typing import Final, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 from smp import header as smphdr
 from typing_extensions import override
@@ -56,9 +56,12 @@ class SMPWirepasTransport(SMPTransport):
         self._client: _Sink | None = None
         self._address: int | None = None
         self._request_lock = asyncio.Lock()
+        self._receive_lock = asyncio.Lock()
+        self._partial = bytearray()
+        self._expected_length = 0
         self._bus_lock = asyncio.Lock()
         self._generation = 0
-        self._readers: set[asyncio.Task[_WirepasResponse]] = set()
+        self._reader: asyncio.Task[_WirepasResponse] | None = None
         if mtu != 512:
             raise ValueError("Wirepas requires an MTU of 512 bytes")
         self._mtu = mtu
@@ -67,10 +70,10 @@ class SMPWirepasTransport(SMPTransport):
     async def connect(self, address: str | int, timeout_s: float) -> None:
         # Loading wsctrl also loads native D-Bus support. Keep this optional
         # until a real Wirepas connection is requested.
+        if isinstance(address, bool):
+            raise ValueError("Wirepas SMP requires a 32-bit unicast node address")
         node = int(address)
-        if isinstance(address, bool) or not (
-            1 <= node <= 0x7FFFFFFF or 0x81000000 <= node <= 0xFFFFFFFD
-        ):
+        if not (1 <= node <= 0x7FFFFFFF or 0x81000000 <= node <= 0xFFFFFFFD):
             raise ValueError("Wirepas SMP requires a 32-bit unicast node address")
 
         try:
@@ -82,18 +85,24 @@ class SMPWirepasTransport(SMPTransport):
                 "Install the 'wirepas' extra on Linux with Python 3.11–3.13"
             ) from e
 
-        def open_sink() -> _Sink:
-            client: _Sink = controller(
+        generation = await self._end_session()
+
+        def create_controller() -> _Sink:
+            return controller(
                 node,
                 ep_src=self.WIREPAS_CMESH_FOTA_ENDPOINT_SRC,
                 ep_dst=self.WIREPAS_CMESH_FOTA_ENDPOINT_DST,
             )
-            client.initialize_sink()
+
+        async def open_sink() -> _Sink:
+            # wsctrl holds subscribers weakly. An abandoned controller can be
+            # released without stopping the shared gateway. Check the session
+            # between construction and the operation that starts the radio.
+            client = await self._on_bus(create_controller, generation)
+            await self._on_bus(client.initialize_sink, generation)
             return client
 
-        await self.disconnect()
-        generation = self._generation
-        client = await asyncio.wait_for(self._on_bus(open_sink, generation), timeout_s)
+        client = await asyncio.wait_for(open_sink(), timeout_s)
         if generation != self._generation:
             raise SMPTransportDisconnected("Wirepas session changed")
         self._client = client
@@ -102,13 +111,21 @@ class SMPWirepasTransport(SMPTransport):
 
     @override
     async def disconnect(self) -> None:
+        await self._end_session()
+
+    async def _end_session(self) -> int:
         # The sink service is shared by other D-Bus clients.
         self._generation += 1
         self._client = None
-        for reader in self._readers:
-            reader.cancel()
         self._address = None
         self._smp_server_transport_buffer_size = None
+        self._partial.clear()
+        generation = self._generation
+        reader = self._reader
+        if reader is not None:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+        return generation
 
     async def _on_bus(self, operation: Callable[[], _T], generation: int) -> _T:
         # A cancelled caller cannot stop a D-Bus call already running in a thread.
@@ -144,38 +161,55 @@ class SMPWirepasTransport(SMPTransport):
 
     @override
     async def receive(self) -> bytes:
-        response = await self._receive_from_peer()
-        first_packet: Final = response.payload
-        logger.debug(f"Received {len(first_packet)} B")
+        return await self._receive(None, self._generation)
 
-        header: Final = smphdr.Header.loads(first_packet[: smphdr.Header.SIZE])
-        logger.debug(f"Received {header=}")
+    async def _receive(self, request: smphdr.Header | None, generation: int) -> bytes:
+        async with self._receive_lock:
+            if generation != self._generation:
+                raise SMPTransportDisconnected("Wirepas session changed")
+            if request is not None:
+                # Any previously buffered prefix belongs to the expired request.
+                self._partial.clear()
+            while True:
+                packet = (await self._receive_from_peer()).payload
+                if not packet:
+                    continue
+                if not self._partial:
+                    if len(packet) < smphdr.Header.SIZE:
+                        continue
+                    try:
+                        header = smphdr.Header.loads(packet[: smphdr.Header.SIZE])
+                    except ValueError:
+                        continue
+                    if header.op not in (smphdr.OP.READ_RSP, smphdr.OP.WRITE_RSP):
+                        continue
+                    if request is not None and (
+                        header.sequence != request.sequence
+                        or header.group_id != request.group_id
+                        or header.command_id != request.command_id
+                        or header.op != request.op + 1
+                    ):
+                        continue
+                    self._expected_length = header.length + smphdr.Header.SIZE
 
-        message_length: Final = header.length + smphdr.Header.SIZE
-        message: Final = bytearray(first_packet)
-
-        if len(message) != message_length:
-            logger.debug(f"Waiting for the rest of the {message_length} B response")
-            while len(message) < message_length:
-                response = await self._receive_from_peer()
-                logger.debug(f"Received {len(response.payload)} B")
-                message.extend(response.payload)
-            if len(message) > message_length:
-                error: Final = (
-                    f"Received more data than expected: {len(message)} B > {message_length} B"
-                )
-                logger.error(error)
-                raise SMPClientException(error)
-
-        logger.debug(f"Finished receiving message of length {message_length} B")
-        return bytes(message)
+                size = len(self._partial) + len(packet)
+                if size > self._expected_length:
+                    self._partial.clear()
+                    raise SMPClientException(
+                        f"Received more data than expected: {size} B > {self._expected_length} B"
+                    )
+                self._partial.extend(packet)
+                if size == self._expected_length:
+                    response = bytes(self._partial)
+                    self._partial.clear()
+                    return response
 
     async def _receive_from_peer(self) -> _WirepasResponse:
         if self._client is None:
             raise SMPTransportDisconnected("Wirepas transport is not connected")
         while True:
             reader = asyncio.create_task(self._client.async_receive())
-            self._readers.add(reader)
+            self._reader = reader
             generation = self._generation
             try:
                 response = await reader
@@ -184,7 +218,7 @@ class SMPWirepasTransport(SMPTransport):
                     raise SMPTransportDisconnected("Wirepas session changed") from None
                 raise
             finally:
-                self._readers.discard(reader)
+                self._reader = None
             if generation != self._generation:
                 raise SMPTransportDisconnected("Wirepas session changed")
             if (
@@ -204,18 +238,7 @@ class SMPWirepasTransport(SMPTransport):
             if generation != self._generation:
                 raise SMPTransportDisconnected("Wirepas session changed")
             await self.send(data)
-            while True:
-                response = await self.receive()
-                header = smphdr.Header.loads(response[: smphdr.Header.SIZE])
-                if (
-                    header.sequence == request.sequence
-                    and header.group_id == request.group_id
-                    and header.command_id == request.command_id
-                    and header.op == request.op + 1
-                ):
-                    return response
-                # A timed-out request can still finish after the device rejoins the mesh.
-                logger.debug("Discarding delayed or unrelated Wirepas SMP reply: %s", header)
+            return await self._receive(request, generation)
 
     @property
     @override
