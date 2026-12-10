@@ -1153,8 +1153,8 @@ requires-dist = [
     { name = "pyserial", marker = "extra == 'all'", specifier = ">=3.5" },
     { name = "pyserial", marker = "extra == 'serial'", specifier = ">=3.5" },
     { name = "smp", specifier = ">=4.3.0" },
-    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'all'", url = "https://github.com/cthings-co/wsctrl/archive/d91e648a0a028a45f02be098b791aa6555da9ac1.tar.gz" },
-    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'wirepas'", url = "https://github.com/cthings-co/wsctrl/archive/d91e648a0a028a45f02be098b791aa6555da9ac1.tar.gz" },
+    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'all'", url = "https://github.com/cthings-co/wsctrl/archive/695beca7f3a4ddbfa41d1d4ac649141bb3da640b.tar.gz" },
+    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'wirepas'", url = "https://github.com/cthings-co/wsctrl/archive/695beca7f3a4ddbfa41d1d4ac649141bb3da640b.tar.gz" },
     { name = "zephyr-4-4-0-hci", marker = "extra == 'all'", specifier = ">=0.1.3,<1" },
     { name = "zephyr-4-4-0-hci", marker = "extra == 'hci-firmware'", specifier = ">=0.1.3,<1" },
 ]
@@ -5229,14 +5229,14 @@ wheels = [
 
 [[package]]
 name = "wsctrl"
-version = "1.0.3rc1"
-source = { url = "https://github.com/cthings-co/wsctrl/archive/d91e648a0a028a45f02be098b791aa6555da9ac1.tar.gz" }
+version = "1.0.3"
+source = { url = "https://github.com/cthings-co/wsctrl/archive/695beca7f3a4ddbfa41d1d4ac649141bb3da640b.tar.gz" }
 dependencies = [
     { name = "pkgconfig" },
     { name = "pygobject" },
     { name = "wirepas-gateway" },
 ]
-sdist = { hash = "sha256:4f6ec5f138c7f3346f06ea3c487c53f722d32112ac8c524a8dfd899f2846b484" }
+sdist = { hash = "sha256:fb9622e185693ed8b1865d36ab113b1fd07e51130eeb350b3e10a5635fedf9bc" }
 
 [package.metadata]
 requires-dist = [

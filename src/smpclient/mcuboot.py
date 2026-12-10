@@ -416,7 +416,8 @@ def mcuimg() -> int:
         prog="mcuimg",
         description=(
             "Inspect an MCUBoot compatible firmware update image."
-            "\nCopyright (C) 2023-2024 Intercreate, Inc. | github.com/intercreate/smpclient"
+            "\nCopyright (C) 2023-2024 Intercreate, Inc."
+            "\nhttps://github.com/cthings-co/smpclient/tree/wmbc"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

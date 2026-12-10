@@ -40,7 +40,7 @@ app) of the "A" DUT FW.
    loaded.
 
 For the existing SMP BLE DUT examples, the only difference between "A" and "B"
-is the advertised name.  See [dutfirmware/](/dutfirmware/) for DUT FW
+is the advertised name.  See [dutfirmware/](https://github.com/cthings-co/smpclient/tree/wmbc/dutfirmware) for DUT FW
 configuration.
 
 When multiple transports are tested, new configurations will be required.

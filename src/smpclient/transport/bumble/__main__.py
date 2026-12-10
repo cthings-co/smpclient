@@ -112,7 +112,8 @@ def smpbumble() -> int:
         prog="smpbumble",
         description=(
             "CLI for the bumble-backed SMP transport.\n"
-            "Copyright (C) 2026 Intercreate, Inc. | github.com/intercreate/smpclient"
+            "Copyright (C) 2026 Intercreate, Inc."
+            "\nhttps://github.com/cthings-co/smpclient/tree/wmbc"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -32,7 +32,7 @@ The UDP transport has no additional dependencies and is always available.
 ### Examples
 
 Many usage examples are available on
-[GitHub](https://github.com/cthings-co/smpclient/tree/HEAD/examples)
+[GitHub](https://github.com/cthings-co/smpclient/tree/wmbc/examples)
 or in your local clone at `examples/`.
 
 """

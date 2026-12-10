@@ -10,7 +10,7 @@ If you don't need a library with the transport layer implemented, then you might
 [here](https://docs.zephyrproject.org/latest/services/device_mgmt/smp_protocol.html).
 
 If you'd like an SMP CLI application instead of a library, then you should try
-[smpmgr](https://github.com/cthings-co/smpmgr).
+[smpmgr](https://github.com/cthings-co/smpmgr/tree/wmbc).
 
 ## Install
 
@@ -48,7 +48,7 @@ native Wirepas dependencies when opening the connection.
 ## User Documentation
 
 Documentation is in the source code so that it is available to your editor.
-An online version is generated and available [here](https://cthings-co.github.io/smpclient/).
+Browse the [documentation sources](https://github.com/cthings-co/smpclient/tree/wmbc/docs).
 
 ## Server Buffers & SMP Serial Fragmentation
 
@@ -135,7 +135,7 @@ so clients must fragment at ≤ 128 (smpclient's default). Don't change it.
 `fragmentation_strategy` chooses how it learns the buffer size — `Auto` (default, from
 MCUmgr params), `BufferSize` (named directly, when params are unavailable such as mcuboot
 serial recovery), or `BufferParams` (a constrained encoded line-buffer budget). See the
-[Serial transport API docs](https://cthings-co.github.io/smpclient/transport/serial/)
+[Serial transport API docs](https://github.com/cthings-co/smpclient/blob/wmbc/docs/transport/serial.md)
 for when to use each.
 
 This is exercised against real native_sim / QEMU / mps2 Zephyr servers in the
@@ -146,7 +146,7 @@ putting ~1.37× `buf_size` encoded bytes on the wire, across the buffer-size mat
 
 > Assumes that you've already [setup your development environment](#development-environment-setup).
 
-Tasks are defined in [`tasks.py`](tasks.py) and run with [camas](https://github.com/JPHutchins/camas) — the same definitions drive local development and CI, so running a task locally reproduces CI exactly. Run `uv run camas --list` to see every task.
+Tasks are defined in [`tasks.py`](https://github.com/cthings-co/smpclient/blob/wmbc/tasks.py) and run with [camas](https://github.com/JPHutchins/camas) — the same definitions drive local development and CI, so running a task locally reproduces CI exactly. Run `uv run camas --list` to see every task.
 
 1. run `uv sync` when pulling in new changes
 2. run `uv run camas fix` after making changes (fast)
@@ -190,6 +190,19 @@ git config core.hooksPath .githooks
 
 ## Package releases
 
-Push a `vX.Y.Z` tag to publish the wheel and source archive to PyPI and create a GitHub release.
-Use `vX.Y.ZaN`, `vX.Y.ZbN`, or `vX.Y.ZrcN` for TestPyPI and a GitHub prerelease.
-Configure the repository secrets `PYPI_PROD` and `PYPI_DEV` for the corresponding indexes.
+Publish `wsctrl>=1.0.3,<2` on public PyPI before releasing this package.
+CI installs the built wheel and its extras using pip against public PyPI.
+After the dependency release, remove the temporary `wsctrl` source from
+`tool.uv.sources` and regenerate `uv.lock`.
+
+Configure a GitHub tag ruleset for `v*` that restricts tag creation, updates
+and deletion to release maintainers. Create the `pypi` and `testpypi`
+environments, restrict deployments to release tags, require a reviewer and
+prevent self-review. Register `cthings-co/smpclient`, workflow `release.yaml`
+and the matching environment as a trusted publisher on each index.
+
+Merge the package changes into [`wmbc`](https://github.com/cthings-co/smpclient/tree/wmbc)
+before tagging a release there. Use `vX.Y.ZaN`, `vX.Y.ZbN` or
+`vX.Y.ZrcN` for TestPyPI and a GitHub prerelease. Use `vX.Y.Z` for PyPI
+and the GitHub release. Stable documentation deploys under `X.Y.Z` with
+the `latest` alias.

@@ -1,9 +1,9 @@
 name: Test Docs Build
 on:
   push:
-    branches: [main, 'ci/**']
+    branches: [wmbc, 'ci/**']
   pull_request:
-    branches: [main]
+    branches: [wmbc]
 
 jobs:
   build-docs:

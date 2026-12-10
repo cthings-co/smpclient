@@ -1,7 +1,8 @@
 site_name: Simple Management Protocol (SMP) Client
 
 repo_name: cthings-co/smpclient
-repo_url: https://github.com/cthings-co/smpclient
+repo_url: https://github.com/cthings-co/smpclient/tree/wmbc
+edit_uri: https://github.com/cthings-co/smpclient/edit/wmbc/docs/
 
 nav:
   - Home: index.md
