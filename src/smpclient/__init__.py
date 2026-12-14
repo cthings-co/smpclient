@@ -158,20 +158,39 @@ class SMPClient:
         self._transport: Final = transport
         self._address: Final = address
         self._timeout_s = timeout_s
+        self._connection_generation = 0
 
     async def connect(self, connect_timeout_s: float | None = None) -> None:
         """Connect to the SMP server.
 
         Args:
             connect_timeout_s: the timeout for the connection attempt in seconds
+
+        Raises:
+            BaseException: If initialization fails or is cancelled, the client attempts
+                to close the transport and propagates the original exception. A parameter
+                request timeout or an unsupported command still permits a connection.
         """
         connect_timeout_s = connect_timeout_s if connect_timeout_s is not None else self._timeout_s
 
+        self._connection_generation += 1
+        connection = self._connection_generation
         await self._transport.connect(self._address, connect_timeout_s)
-        await self._initialize(self._timeout_s)
+        try:
+            await self._initialize(self._timeout_s)
+        except BaseException:
+            # Failed __aenter__ calls never reach __aexit__. Only close the
+            # connection we opened, even if a newer attempt has already started.
+            if connection == self._connection_generation:
+                try:
+                    await self.disconnect()
+                except Exception:
+                    logger.exception("Could not close transport after initialization failed")
+            raise
 
     async def disconnect(self) -> None:
         """Disconnect from the SMP server."""
+        self._connection_generation += 1
         await self._transport.disconnect()
 
     async def request(
