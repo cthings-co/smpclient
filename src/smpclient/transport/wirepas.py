@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from contextlib import ExitStack
+from contextvars import copy_context
 from importlib import import_module
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from smp import header as smphdr
 from typing_extensions import override
@@ -26,6 +28,7 @@ class _Sink(Protocol):
     """The wsctrl operations needed by this transport."""
 
     def initialize_sink(self) -> None: ...
+    def close(self) -> None: ...
     def send(self, payload_coded: bytes) -> None: ...
     async def async_receive(self) -> _WirepasResponse: ...
 
@@ -70,6 +73,7 @@ class SMPWirepasTransport(SMPTransport):
         self._partial = bytearray()
         self._expected_length = 0
         self._bus_lock = asyncio.Lock()
+        self._bus_call: asyncio.Future[Any] | None = None
         self._generation = 0
         self._reader: asyncio.Task[_WirepasResponse] | None = None
         if mtu != 512:
@@ -96,26 +100,32 @@ class SMPWirepasTransport(SMPTransport):
             ) from e
 
         generation = await self._end_session()
+        cleanup = ExitStack()
 
         def create_controller() -> _Sink:
-            return controller(
+            client: _Sink = controller(
                 node,
                 ep_src=self.WIREPAS_CMESH_FOTA_ENDPOINT_SRC,
                 ep_dst=self.WIREPAS_CMESH_FOTA_ENDPOINT_DST,
                 **self._route,
             )
+            # A timeout can abandon the constructor before it returns to the loop.
+            cleanup.callback(client.close)
+            return client
 
         async def open_sink() -> _Sink:
-            # wsctrl holds subscribers weakly. An abandoned controller can be
-            # released without stopping the shared gateway. Check the session
-            # between construction and the operation that starts the radio.
             client = await self._on_bus(create_controller, generation)
             await self._on_bus(client.initialize_sink, generation)
             return client
 
-        client = await asyncio.wait_for(open_sink(), timeout_s)
-        if generation != self._generation:
-            raise SMPTransportDisconnected("Wirepas session changed")
+        try:
+            client = await asyncio.wait_for(open_sink(), timeout_s)
+            if generation != self._generation:
+                raise SMPTransportDisconnected("Wirepas session changed")
+        except BaseException:
+            self._after_bus_call(cleanup.close)
+            raise
+        cleanup.pop_all()
         self._client = client
         self._address = node
         self._smp_server_transport_buffer_size = None
@@ -127,16 +137,29 @@ class SMPWirepasTransport(SMPTransport):
     async def _end_session(self) -> int:
         # The sink service is shared by other D-Bus clients.
         self._generation += 1
-        self._client = None
+        client, self._client = self._client, None
         self._address = None
         self._smp_server_transport_buffer_size = None
         self._partial.clear()
         generation = self._generation
         reader = self._reader
-        if reader is not None:
-            reader.cancel()
-            await asyncio.gather(reader, return_exceptions=True)
+        try:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+        finally:
+            if client is not None:
+                self._after_bus_call(client.close)
         return generation
+
+    def _after_bus_call(self, close: Callable[[], None]) -> None:
+        # Detach the subscription without stopping the physical sink. A worker
+        # can still be using the private D-Bus connection after cancellation.
+        call = self._bus_call
+        if call is None or call.done():
+            close()
+        else:
+            call.add_done_callback(lambda _: close())
 
     async def _on_bus(self, operation: Callable[[], _T], generation: int) -> _T:
         # A cancelled caller cannot stop a D-Bus call already running in a thread.
@@ -145,9 +168,15 @@ class SMPWirepasTransport(SMPTransport):
         if generation != self._generation:
             self._bus_lock.release()
             raise SMPTransportDisconnected("Wirepas session changed")
-        task = asyncio.create_task(asyncio.to_thread(operation))
+        try:
+            task = asyncio.get_running_loop().run_in_executor(None, copy_context().run, operation)
+        except BaseException:
+            self._bus_lock.release()
+            raise
+        self._bus_call = task
 
-        def finished(done: asyncio.Task[_T]) -> None:
+        def finished(done: asyncio.Future[_T]) -> None:
+            self._bus_call = None
             self._bus_lock.release()
             if not done.cancelled():
                 done.exception()

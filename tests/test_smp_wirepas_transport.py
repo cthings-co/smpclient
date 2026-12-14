@@ -45,6 +45,8 @@ async def test_connect_loads_and_initializes_controller(
     value.initialize(256)
     await value.disconnect()
     assert value.max_unencoded_size == value.mtu
+    await value.disconnect()
+    factory.return_value.close.assert_called_once_with()
     factory.return_value.deinitialize_sink.assert_not_called()
     with pytest.raises(SMPTransportDisconnected):
         await value.send(b"closed")
@@ -208,6 +210,8 @@ async def test_failed_initialization_leaves_transport_disconnected(
     value = SMPWirepasTransport()
     with pytest.raises(OSError, match="no bus"):
         await value.connect(21, 1)
+    factory.return_value.close.assert_called_once_with()
+    factory.return_value.deinitialize_sink.assert_not_called()
     with pytest.raises(SMPTransportDisconnected):
         await value.receive()
 
@@ -330,6 +334,7 @@ async def test_late_constructor_does_not_initialize_abandoned_sink(
     finally:
         release.set()
     await value.connect(22, 2)
+    abandoned.close.assert_called_once_with()
     abandoned.initialize_sink.assert_not_called()
     abandoned.deinitialize_sink.assert_not_called()
     current.initialize_sink.assert_called_once_with()
@@ -385,6 +390,8 @@ async def test_disconnect_invalidates_queued_senders_and_receivers(
     transport: ConnectedTransport,
 ) -> None:
     client, _, send = transport
+    sink = client._client
+    assert isinstance(sink, MagicMock)
     entered, finish = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
 
@@ -405,8 +412,63 @@ async def test_disconnect_invalidates_queued_senders_and_receivers(
     try:
         await asyncio.sleep(0)
         await asyncio.wait_for(client.disconnect(), 1)
+        sink.close.assert_not_called()
     finally:
         finish.set()
     results = await asyncio.wait_for(asyncio.gather(active, *queued, return_exceptions=True), 2)
     assert all(isinstance(result, SMPTransportDisconnected) for result in results)
     send.assert_called_once_with(request.BYTES)
+    sink.close.assert_called_once_with()
+    sink.deinitialize_sink.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_initialization_detaches_after_bus_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    first, second = MagicMock(), MagicMock()
+
+    def initialize() -> None:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        first.close.assert_not_called()
+
+    first.initialize_sink.side_effect = initialize
+    factory = MagicMock(side_effect=[first, second])
+    monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=factory))
+    transport = SMPWirepasTransport()
+    pending = asyncio.create_task(transport.connect(21, 5))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        first.close.assert_not_called()
+    finally:
+        release.set()
+    await transport.connect(22, 2)
+    first.close.assert_called_once_with()
+    first.deinitialize_sink.assert_not_called()
+    second.close.assert_not_called()
+    await transport.disconnect()
+    second.close.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_executor_rejection_does_not_lock_out_next_send(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, send = transport
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            asyncio.get_running_loop(),
+            "run_in_executor",
+            MagicMock(side_effect=RuntimeError("worker unavailable")),
+        )
+        with pytest.raises(RuntimeError, match="worker unavailable"):
+            await client.send(b"failed")
+    await asyncio.wait_for(client.send(b"retry"), 1)
+    send.assert_called_once_with(b"retry")
