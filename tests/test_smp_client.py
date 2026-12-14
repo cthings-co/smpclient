@@ -1,5 +1,6 @@
 """Tests for `SMPClient`."""
 
+import asyncio
 import inspect
 import re
 import warnings
@@ -96,6 +97,65 @@ async def test_connect() -> None:
 
     m.connect.assert_awaited_once_with("address", 5.0)
     s._initialize.assert_awaited_once_with(5.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed_close", [False, True])
+async def test_failed_parameter_request_releases_open_transport(failed_close: bool) -> None:
+    transport = SMPMockTransport()
+    transport.send.side_effect = OSError("parameter request failed")
+    if failed_close:
+        transport.disconnect.side_effect = OSError("close failed")
+    with pytest.raises(OSError, match="parameter request failed"):
+        async with SMPClient(transport, "address"):
+            pytest.fail("connection should have failed")
+    transport.disconnect.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_initialization_releases_transport() -> None:
+    transport = SMPMockTransport()
+    started = asyncio.Event()
+
+    async def stalled() -> bytes:
+        started.set()
+        return await asyncio.Future[bytes]()
+
+    transport.receive.side_effect = stalled
+    client = SMPClient(transport, "address")
+    pending = asyncio.create_task(client.connect())
+    await asyncio.wait_for(started.wait(), 1)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    transport.disconnect.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_old_initialization_failure_leaves_reconnected_client_open() -> None:
+    transport = SMPMockTransport()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def stale() -> bytes:
+        started.set()
+        await release.wait()
+        raise OSError("old connection")
+
+    transport.receive.side_effect = stale
+    client = SMPClient(transport, "address")
+    pending = asyncio.create_task(client.connect())
+    await asyncio.wait_for(started.wait(), 1)
+    try:
+        # A device without a parameter reply must remain usable.
+        transport.receive.side_effect = asyncio.TimeoutError()
+        await client.connect()
+    finally:
+        release.set()
+    with pytest.raises(OSError, match="old connection"):
+        await pending
+    transport.disconnect.assert_not_awaited()
+    await client.disconnect()
+    transport.disconnect.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
