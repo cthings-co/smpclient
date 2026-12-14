@@ -51,12 +51,13 @@ build-backend = "hatchling.build"
 
 [tool.uv.sources]
 # Development only until wsctrl 1.0.3 reaches public PyPI. The wheel jobs use pip.
-wsctrl = { url = "https://github.com/cthings-co/wsctrl/archive/695beca7f3a4ddbfa41d1d4ac649141bb3da640b.tar.gz" }
+wsctrl = { url = "https://github.com/cthings-co/wsctrl/archive/7692e53a2ee17d39bea9216f3cb1adc16f052908.tar.gz" }
 
 [tool.hatch.version]
 source = "vcs"
-# Source snapshots without VCS metadata must not claim a released version.
-fallback-version = "0.0.0+unknown"
+# Before the first v-prefixed fork tag, keep Git builds in the development
+# series required by smpmgr. Unversioned archives stay at .dev0.
+fallback-version = "7.5.1.dev0"
 
 [tool.hatch.version.raw-options.scm.git]
 # Only v-prefixed tags publish a fork release. Upstream tags can coexist in a checkout.
