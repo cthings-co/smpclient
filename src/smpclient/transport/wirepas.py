@@ -52,7 +52,17 @@ class SMPWirepasTransport(SMPTransport):
     WIREPAS_CMESH_FOTA_ENDPOINT_SRC = 70
     WIREPAS_CMESH_FOTA_ENDPOINT_DST = 84
 
-    def __init__(self, mtu: int = 512) -> None:
+    def __init__(
+        self, mtu: int = 512, *, sink_id: str = "sink0", csma_hops: int | None = None
+    ) -> None:
+        """Select one local sink and optionally limit unacknowledged CSMA-CA to 1–15 hops."""
+        if not isinstance(sink_id, str) or not sink_id.strip():
+            raise ValueError("Wirepas requires one nonempty sink ID")
+        if csma_hops is not None and (type(csma_hops) is not int or not 1 <= csma_hops <= 15):
+            raise ValueError("Wirepas CSMA-CA hop limit must be an integer from 1 to 15")
+        self._route: dict[str, object] = {"sink_ids": (sink_id,)}
+        if csma_hops is not None:
+            self._route.update(is_unack_csma_ca=True, hop_limit=csma_hops)
         self._client: _Sink | None = None
         self._address: int | None = None
         self._request_lock = asyncio.Lock()
@@ -92,6 +102,7 @@ class SMPWirepasTransport(SMPTransport):
                 node,
                 ep_src=self.WIREPAS_CMESH_FOTA_ENDPOINT_SRC,
                 ep_dst=self.WIREPAS_CMESH_FOTA_ENDPOINT_DST,
+                **self._route,
             )
 
         async def open_sink() -> _Sink:

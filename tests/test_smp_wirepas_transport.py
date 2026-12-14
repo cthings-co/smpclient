@@ -40,7 +40,7 @@ async def test_connect_loads_and_initializes_controller(
     monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=factory))
     value = SMPWirepasTransport()
     await value.connect(address, 5)
-    factory.assert_called_once_with(21, ep_src=70, ep_dst=84)
+    factory.assert_called_once_with(21, ep_src=70, ep_dst=84, sink_ids=("sink0",))
     factory.return_value.initialize_sink.assert_called_once_with()
     value.initialize(256)
     await value.disconnect()
@@ -48,6 +48,33 @@ async def test_connect_loads_and_initializes_controller(
     factory.return_value.deinitialize_sink.assert_not_called()
     with pytest.raises(SMPTransportDisconnected):
         await value.send(b"closed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hops", [None, 1, 2, 15])
+async def test_selected_sink_survives_reconnect(
+    monkeypatch: pytest.MonkeyPatch, hops: int | None
+) -> None:
+    factory = MagicMock()
+    monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=factory))
+    transport = SMPWirepasTransport(sink_id="sink1", csma_hops=hops)
+    for node in (21, 22):
+        await transport.connect(node, 5)
+        route = {} if hops is None else {"is_unack_csma_ca": True, "hop_limit": hops}
+        factory.assert_called_with(node, ep_src=70, ep_dst=84, sink_ids=("sink1",), **route)
+        await transport.disconnect()
+
+
+@pytest.mark.parametrize("hops", [0, -1, 16, True, 2.5, "2"])
+def test_invalid_csma_hop_limit(hops: int) -> None:
+    with pytest.raises(ValueError, match="hop limit"):
+        SMPWirepasTransport(csma_hops=hops)
+
+
+@pytest.mark.parametrize("sink", ["", " ", ["sink0", "sink1"]])
+def test_invalid_sink_id(sink: str) -> None:
+    with pytest.raises(ValueError, match="sink ID"):
+        SMPWirepasTransport(sink_id=sink)
 
 
 class Packet(NamedTuple):

@@ -17,9 +17,18 @@ logging.basicConfig(level=logging.DEBUG)
 async def main() -> int:
     parser = argparse.ArgumentParser(description="Image state read from an SMP server")
     parser.add_argument("address", type=int, help="The Wirepas Node address to connect to")
-    address = parser.parse_args().address
+    parser.add_argument("--sink-id", default="sink0", help="Local Wirepas sink ID")
+    parser.add_argument(
+        "--csma-hops",
+        type=int,
+        choices=range(1, 16),
+        metavar="1..15",
+        help="Use unacknowledged CSMA-CA with this hop limit",
+    )
+    args = parser.parse_args()
+    transport = SMPWirepasTransport(sink_id=args.sink_id, csma_hops=args.csma_hops)
 
-    async with SMPClient(SMPWirepasTransport(), address) as client:
+    async with SMPClient(transport, args.address) as client:
         print("Sending request...", flush=True)
         response: Final = await client.request(ImageStatesRead())
         if not success(response):

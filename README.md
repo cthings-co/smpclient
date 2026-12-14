@@ -44,6 +44,8 @@ The UDP transport has no additional dependencies and is always available.
 Install this fork with `pip install 'cthingsco-smpclient[wirepas]'` on Linux with Python 3.11–3.13.
 Connect through a Wirepas sink service running on D-Bus. The client loads the
 native Wirepas dependencies when opening the connection.
+The [Wirepas guide](https://github.com/cthings-co/smpclient/blob/wmbc/docs/transport/wirepas.md) covers sink selection and optional
+CSMA-CA routing.
 
 ## User Documentation
 

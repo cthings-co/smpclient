@@ -1,10 +1,22 @@
 # Wirepas
 
 Install the `wirepas` or `all` extra on Linux with Python 3.11–3.13.
-The transport uses the local Wirepas gateway D-Bus service and its `sink0`
-sink. Pass the decimal node address to `SMPClient`. The client sends SMP
+The transport uses the local Wirepas gateway D-Bus service and defaults to `sink0`. Pass the decimal node address to `SMPClient`. The client sends SMP
 packets from endpoint 70 to endpoint 84 and expects replies in the reverse
 direction.
+
+Use `sink_id` to select one local sink. For a low-latency WMB outside that
+sink’s routing tree, `csma_hops` enables unacknowledged CSMA-CA and limits the
+transmission to 1–15 hops. Omit it for normal routing.
+
+```python
+from smpclient.transport.wirepas import SMPWirepasTransport
+
+transport = SMPWirepasTransport(sink_id="sink1", csma_hops=2)
+```
+
+The same sink handles the request and its reply. Check the device state
+before repeating an update or reset if the reply times out.
 
 The WMB firmware must enable its Wirepas MCUmgr transport
 (`CONFIG_MCUMGR_TRANSPORT_WIREPAS=y`). A complete request must fit in one
