@@ -1153,8 +1153,8 @@ requires-dist = [
     { name = "pyserial", marker = "extra == 'all'", specifier = ">=3.5" },
     { name = "pyserial", marker = "extra == 'serial'", specifier = ">=3.5" },
     { name = "smp", specifier = ">=4.3.0" },
-    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'all'", url = "https://github.com/cthings-co/wsctrl/archive/7692e53a2ee17d39bea9216f3cb1adc16f052908.tar.gz" },
-    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'wirepas'", url = "https://github.com/cthings-co/wsctrl/archive/7692e53a2ee17d39bea9216f3cb1adc16f052908.tar.gz" },
+    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'all'", specifier = ">=1.0.3,<2" },
+    { name = "wsctrl", marker = "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'linux' and extra == 'wirepas'", specifier = ">=1.0.3,<2" },
     { name = "zephyr-4-4-0-hci", marker = "extra == 'all'", specifier = ">=0.1.3,<1" },
     { name = "zephyr-4-4-0-hci", marker = "extra == 'hci-firmware'", specifier = ">=0.1.3,<1" },
 ]
@@ -5230,19 +5230,15 @@ wheels = [
 [[package]]
 name = "wsctrl"
 version = "1.0.3"
-source = { url = "https://github.com/cthings-co/wsctrl/archive/7692e53a2ee17d39bea9216f3cb1adc16f052908.tar.gz" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pkgconfig" },
     { name = "pygobject" },
     { name = "wirepas-gateway" },
 ]
-sdist = { hash = "sha256:5c04b9764734fe5daff924f6ea1a7228384b318c6df999c3000f6be10fbe6556" }
-
-[package.metadata]
-requires-dist = [
-    { name = "pkgconfig", specifier = ">=1.5.5" },
-    { name = "pygobject", specifier = ">=3.50" },
-    { name = "wirepas-gateway", specifier = ">=1.5.0" },
+sdist = { url = "https://files.pythonhosted.org/packages/b4/c2/e5e68171d8c1dbb2d9dd3482ed1cb8e48494ea97472ddaebdac87933139f/wsctrl-1.0.3.tar.gz", hash = "sha256:1b89beaa75604c59ecd6de591617666e6cbda947a5817f767227d53bee1392e9", size = 14617, upload-time = "2026-12-15T16:47:15.706Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e6/f7/93829b2e43c3cee6fe98226731356a9f322388816854b2cc77c6ff12fb46/wsctrl-1.0.3-py3-none-any.whl", hash = "sha256:39466aa98ad41aa8b8e4adf1a47c555656476bf8b19a57352762093c72a69f5c", size = 15454, upload-time = "2026-12-15T16:47:14.49Z" },
 ]
 
 [[package]]

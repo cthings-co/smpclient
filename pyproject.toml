@@ -49,10 +49,6 @@ smpbumble = "smpclient.transport.bumble.__main__:smpbumble"
 requires = ["hatchling", "hatch-vcs", "setuptools-scm>=9.2.2"]
 build-backend = "hatchling.build"
 
-[tool.uv.sources]
-# Development only until wsctrl 1.0.3 reaches public PyPI. The wheel jobs use pip.
-wsctrl = { url = "https://github.com/cthings-co/wsctrl/archive/7692e53a2ee17d39bea9216f3cb1adc16f052908.tar.gz" }
-
 [tool.hatch.version]
 source = "vcs"
 # Before the first v-prefixed fork tag, keep Git builds in the development

@@ -192,10 +192,8 @@ git config core.hooksPath .githooks
 
 ## Package releases
 
-Publish `wsctrl>=1.0.3,<2` on public PyPI before releasing this package.
-CI installs the built wheel and its extras using pip against public PyPI.
-After the dependency release, remove the temporary `wsctrl` source from
-`tool.uv.sources` and regenerate `uv.lock`.
+CI installs the locally built wheel with pip and resolves its extras from PyPI.
+On supported Linux interpreters, the Wirepas extra requires `wsctrl>=1.0.3,<2`.
 
 Configure a GitHub tag ruleset for `v*` that restricts tag creation, updates
 and deletion to release maintainers. Create the `pypi` and `testpypi`
