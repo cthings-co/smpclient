@@ -1239,3 +1239,13 @@ def test_maximize_upload_packet_fills_decoded_buffer(
         on_wire = b"".join(smppacket.encode(maximized.BYTES, line_length=128))
         assert len(on_wire) == encoded_frame_size
         assert len(on_wire) > buf_size
+
+
+@pytest.mark.asyncio
+async def test_upload_timeout_on_other_transports_is_not_retried() -> None:
+    client = _single_chunk_upload_client()
+    request = AsyncMock(side_effect=TimeoutError)
+    client.request = request  # type: ignore[method-assign]
+    with pytest.raises(TimeoutError):
+        await anext(client.upload(bytes(64)))
+    request.assert_awaited_once()

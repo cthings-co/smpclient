@@ -11,7 +11,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from smpclient.exceptions import SMPClientException
+from smpclient import SMPClient
+from smpclient.exceptions import SMPClientException, SMPUploadError
+from smpclient.requests.image_management import ImageUploadWrite
 from smpclient.requests.os_management import EchoWrite
 from smpclient.transport import SMPTransportDisconnected
 from smpclient.transport.wirepas import SMPWirepasTransport
@@ -472,3 +474,248 @@ async def test_executor_rejection_does_not_lock_out_next_send(
             await client.send(b"failed")
     await asyncio.wait_for(client.send(b"retry"), 1)
     send.assert_called_once_with(b"retry")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["request", "reply"])
+async def test_image_upload_recovers_packet_loss(
+    transport: ConnectedTransport, lost: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drop the first, tenth and final exchanges, including a late reply."""
+    value, _, send = transport
+    client = SMPClient(value, "21", timeout_s=0.1)
+    firmware = bytes(range(256)) * 30
+    written = bytearray()
+    delayed: bytes | None = None
+    attempts: list[ImageUploadWrite] = []
+    dropped: list[int] = []
+
+    async def receive() -> Packet:
+        nonlocal delayed
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        if delayed is not None:
+            packet, delayed = Packet(delayed), None
+            return packet
+        attempts.append(request)
+        new_chunk = len(attempts) == 1 or attempts[-2].off != request.off
+        drop = new_chunk and (
+            len(attempts) in (1, 10) or request.off + len(request.data) == len(firmware)
+        )
+        if drop:
+            dropped.append(request.off)
+        if drop and lost == "request":
+            raise asyncio.TimeoutError
+        if request.off == len(written):
+            written.extend(request.data)
+        reply = request._Response(sequence=request.header.sequence, off=len(written)).BYTES
+        if drop:
+            delayed = reply
+            raise asyncio.TimeoutError
+        return Packet(reply)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    offsets = [off async for off in client.upload(firmware, image=1)]
+    assert len(dropped) == 3
+    assert written == firmware
+    assert offsets == sorted(set(offsets)) and offsets[-1] == len(firmware)
+    for off in dropped:
+        first, retry = (r for r in attempts if r.off == off)
+        assert first.BYTES[8:] == retry.BYTES[8:]
+        assert first.header.sequence != retry.header.sequence
+
+
+@pytest.mark.asyncio
+async def test_image_upload_timeout_budget(transport: ConnectedTransport) -> None:
+    value, _, send = transport
+    send.side_effect = asyncio.TimeoutError
+    client = SMPClient(value, "21")
+    with pytest.raises(TimeoutError):
+        await anext(client.upload(bytes(1024)))
+    assert send.call_count == 4
+    send.reset_mock()
+    with pytest.raises(TimeoutError):
+        await client.request(EchoWrite(d="no retry"))
+    send.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("off", [-1, 0, 1025])
+async def test_image_upload_rejects_invalid_or_stalled_offset(
+    transport: ConnectedTransport, off: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+    client = SMPClient(value, "21")
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=off).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="offset"):
+        async for _ in client.upload(bytes(1024)):
+            assert send.call_count <= 4
+
+
+@pytest.mark.asyncio
+async def test_upload_does_not_follow_reconnect(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+    client = SMPClient(value, "21")
+
+    # End the session between chunks while the caller handles the progress update.
+    async def acknowledge() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=32).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", acknowledge)
+    upload = client.upload(bytes(1024))
+    assert await anext(upload) == 32
+    await client.disconnect()
+    # Attach a usable new sink. The old iterator must never send into it.
+    replacement = MagicMock()
+    value._client = replacement
+    with pytest.raises(SMPTransportDisconnected):
+        await anext(upload)
+    send.assert_called_once()
+    replacement.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_device_restart_restores_upload_metadata(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+    client = SMPClient(value, "21")
+    firmware = bytes(600)
+    offsets = iter([400, 0, len(firmware)])
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=next(offsets)).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    assert [off async for off in client.upload(firmware, image=2)] == [400, 0, len(firmware)]
+    first, _, restart = send.call_args_list
+    assert first.args[0][8:] == restart.args[0][8:]
+
+
+@pytest.mark.asyncio
+async def test_image_upload_cancellation_is_terminal(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+    client = SMPClient(value, "21")
+    started = asyncio.Event()
+
+    async def receive() -> Packet:
+        started.set()
+        return await transport.queue.get()
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    task = asyncio.ensure_future(anext(client.upload(bytes(1024))))
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    send.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_upload_stops_if_transport_reconnects_between_chunks(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def acknowledge() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=32).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", acknowledge)
+    upload = SMPClient(value, "21").upload(bytes(1024))
+    assert await anext(upload) == 32
+    # Another user of the transport selects a different radio.
+    factory = MagicMock()
+    monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=factory))
+    await value.connect(22, 3)
+    with pytest.raises(SMPTransportDisconnected):
+        await anext(upload)
+    factory.return_value.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stalled_ack_does_not_reset_retry_budget(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        if send.call_count % 2:
+            raise asyncio.TimeoutError
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=request.off).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="offset"):
+        async for _ in SMPClient(value, "21").upload(bytes(2048)):
+            pytest.fail("No progress was made")
+    assert send.call_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_digest", [False, True])
+async def test_cannot_skip_unsent_data(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch, with_digest: bool
+) -> None:
+    value, _, send = transport
+    firmware = bytes(4096)
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        # Only a digest-bearing initial request can resume an existing upload.
+        off = len(request.data) if request.sha else len(firmware)
+        return Packet(request._Response(sequence=request.header.sequence, off=off).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="offset"):
+        async for off in SMPClient(value, "21").upload(firmware, use_sha=with_digest):
+            assert off < len(firmware)
+
+
+@pytest.mark.asyncio
+async def test_bad_image_digest_never_reports_completion(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(
+            request._Response(sequence=request.header.sequence, off=64, match=False).BYTES
+        )
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="SHA256"):
+        await anext(SMPClient(value, "21").upload(bytes(64)))
+    send.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rc", [0, 8])
+async def test_legacy_upload_result_precedes_offset(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch, rc: int
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=64, rc=rc).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    upload = SMPClient(value, "21").upload(bytes(64))
+    if rc:
+        with pytest.raises(SMPUploadError, match="rc=8"):
+            await anext(upload)
+    else:
+        assert [off async for off in upload] == [64]
+    send.assert_called_once()
