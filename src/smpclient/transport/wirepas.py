@@ -281,6 +281,11 @@ class SMPWirepasTransport(SMPTransport):
             return await self._receive(request, generation)
 
     @property
+    def session_generation(self) -> int:
+        """Identify the current session, even when reconnecting to the same node."""
+        return self._generation
+
+    @property
     @override
     def mtu(self) -> int:
         return self._mtu

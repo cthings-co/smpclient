@@ -19,10 +19,15 @@ The same sink handles the request and its reply. Set `SMPClient(..., timeout_s=1
 for a slower route. The initial image write allows 40 seconds by default.
 
 `SMPClient.upload()` retries each timed-out Wirepas image chunk up to three
-times. Each attempt uses a new SMP sequence number and the same offset and
-bytes. The device reports the next offset, so a lost reply can be recovered
-even if the write succeeded. Explicit device and sink errors stop the upload.
-A disconnect ends the upload. Start a new upload to resume on a new session.
+times. A reply requesting the same offset counts toward this limit. Each
+attempt uses a new SMP sequence number and the same offset and bytes.
+Explicit device and sink errors stop the upload. Reconnecting the transport
+ends an active transfer, even when the new session targets the same node.
+
+A digest-bearing first chunk allows the device to resume an existing upload.
+If the device has forgotten the transfer, it can request offset zero. This
+can cause a full retransmission after a lost final reply. The client follows
+at most three backwards offset changes per upload.
 
 Other operations, including marking an image and resetting the device, are
 sent once. Check device state before repeating one after a timeout.

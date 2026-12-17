@@ -261,7 +261,14 @@ class SMPClient:
                 frame = await self._transport.send_and_receive(request.BYTES)
         except asyncio.TimeoutError:
             timeout_message: Final = f"Timeout ({timeout_s}s) waiting for {type(request).__name__}"
-            logger.error(timeout_message)
+            # An upload can still recover. Its caller reports retries and the
+            # terminal error without logging the firmware bytes.
+            if isinstance(request, ImageUploadWrite) and isinstance(
+                self._transport, SMPWirepasTransport
+            ):
+                logger.debug(timeout_message)
+            else:
+                logger.error(timeout_message)
             raise TimeoutError(timeout_message)
 
         header = smpheader.Header.loads(frame[: smpheader.Header.SIZE])
@@ -393,14 +400,17 @@ class SMPClient:
             subsequent_timeout_s if subsequent_timeout_s is not None else self._timeout_s
         )
 
-        wirepas = isinstance(self._transport, SMPWirepasTransport)
+        wirepas = self._transport if isinstance(self._transport, SMPWirepasTransport) else None
+        session = wirepas.session_generation if wirepas is not None else None
         connection = self._connection_generation
         digest = sha256(payload).digest() if use_sha else None
         offset = 0
         retries = 0
         rewinds = 0
         while True:
-            if wirepas and connection != self._connection_generation:
+            if wirepas is not None and (
+                session != wirepas.session_generation or connection != self._connection_generation
+            ):
                 raise SMPTransportDisconnected("Wirepas session changed during upload")
 
             # Rebuild the same chunk with a fresh sequence so that a late reply
@@ -422,7 +432,7 @@ class SMPClient:
                     request, timeout_s=first_timeout_s if offset == 0 else subsequent_timeout_s
                 )
             except TimeoutError:
-                if not wirepas or retries >= _WIREPAS_CHUNK_RETRIES:
+                if wirepas is None or retries >= _WIREPAS_CHUNK_RETRIES:
                     raise
                 retries += 1
                 logger.warning(
@@ -437,6 +447,10 @@ class SMPClient:
                 raise SMPUploadError(response)
             if not success(response):
                 assert_never(response)  # pragma: no cover
+            # Legacy Zephyr can include an rc alongside the offset. Only
+            # MGMT_ERR_EOK acknowledges the write, even on the last chunk.
+            if wirepas is not None and response.rc not in (None, 0):
+                raise SMPUploadError(f"Image upload failed with rc={response.rc}")
             if response.off is None:
                 raise SMPUploadError(f"No offset received: {response=}")
             if not 0 <= response.off <= len(payload):
@@ -445,12 +459,23 @@ class SMPClient:
                 raise SMPUploadError(
                     f"Upload failed, server reported mismatched SHA256: {response}"
                 )
-            if wirepas and response.off <= offset and response.off != len(payload):
-                # The device can lose its upload state. Bound restarts even
-                # when it repeatedly accepts a prefix and then forgets it.
-                rewinds += 1
-                if rewinds > _MAX_UPLOAD_REWINDS:
-                    raise SMPUploadError(f"Repeated image offset rollback to {response.off}")
+            if wirepas is not None:
+                # A digest on the initial request lets the device resume a
+                # matching image. Otherwise it can only acknowledge bytes sent.
+                if request.sha is None and response.off > offset + len(request.data):
+                    raise SMPUploadError(f"Image offset {response.off} skips unsent data")
+                if response.off == offset and offset != len(payload):
+                    # An unchanged offset and a lost reply consume the same
+                    # budget. Neither is progress to report to the caller.
+                    if retries >= _WIREPAS_CHUNK_RETRIES:
+                        raise SMPUploadError(f"Image upload stalled at offset {offset}")
+                    retries += 1
+                    continue
+                if response.off < offset:
+                    # Bound full restarts separately from individual retries.
+                    rewinds += 1
+                    if rewinds > _MAX_UPLOAD_REWINDS:
+                        raise SMPUploadError(f"Repeated image offset rollback to {response.off}")
             retries = 0
             offset = response.off
             yield offset

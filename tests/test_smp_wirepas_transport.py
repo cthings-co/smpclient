@@ -619,3 +619,103 @@ async def test_image_upload_cancellation_is_terminal(
     with pytest.raises(asyncio.CancelledError):
         await task
     send.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_upload_stops_if_transport_reconnects_between_chunks(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def acknowledge() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=32).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", acknowledge)
+    upload = SMPClient(value, "21").upload(bytes(1024))
+    assert await anext(upload) == 32
+    # Another user of the transport selects a different radio.
+    factory = MagicMock()
+    monkeypatch.setitem(sys.modules, "wsctrl.sink_ctrl", SimpleNamespace(SinkController=factory))
+    await value.connect(22, 3)
+    with pytest.raises(SMPTransportDisconnected):
+        await anext(upload)
+    factory.return_value.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stalled_ack_does_not_reset_retry_budget(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        if send.call_count % 2:
+            raise asyncio.TimeoutError
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=request.off).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="offset"):
+        async for _ in SMPClient(value, "21").upload(bytes(2048)):
+            pytest.fail("No progress was made")
+    assert send.call_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_digest", [False, True])
+async def test_cannot_skip_unsent_data(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch, with_digest: bool
+) -> None:
+    value, _, send = transport
+    firmware = bytes(4096)
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        # Only a digest-bearing initial request can resume an existing upload.
+        off = len(request.data) if request.sha else len(firmware)
+        return Packet(request._Response(sequence=request.header.sequence, off=off).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="offset"):
+        async for off in SMPClient(value, "21").upload(firmware, use_sha=with_digest):
+            assert off < len(firmware)
+
+
+@pytest.mark.asyncio
+async def test_bad_image_digest_never_reports_completion(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(
+            request._Response(sequence=request.header.sequence, off=64, match=False).BYTES
+        )
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    with pytest.raises(SMPUploadError, match="SHA256"):
+        await anext(SMPClient(value, "21").upload(bytes(64)))
+    send.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rc", [0, 8])
+async def test_legacy_upload_result_precedes_offset(
+    transport: ConnectedTransport, monkeypatch: pytest.MonkeyPatch, rc: int
+) -> None:
+    value, _, send = transport
+
+    async def receive() -> Packet:
+        request = ImageUploadWrite.loads(send.call_args.args[0])
+        return Packet(request._Response(sequence=request.header.sequence, off=64, rc=rc).BYTES)
+
+    monkeypatch.setattr(value._client, "async_receive", receive)
+    upload = SMPClient(value, "21").upload(bytes(64))
+    if rc:
+        with pytest.raises(SMPUploadError, match="rc=8"):
+            await anext(upload)
+    else:
+        assert [off async for off in upload] == [64]
+    send.assert_called_once()
