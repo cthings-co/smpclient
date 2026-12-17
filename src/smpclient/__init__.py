@@ -58,7 +58,8 @@ from smpclient.generics import SMPRequest, TEr1, TEr2, TRep, error, success
 from smpclient.requests.file_management import FileDownload, FileUpload
 from smpclient.requests.image_management import ImageUploadWrite
 from smpclient.requests.os_management import MCUMgrParametersRead
-from smpclient.transport import SMPTransport
+from smpclient.transport import SMPTransport, SMPTransportDisconnected
+from smpclient.transport.wirepas import SMPWirepasTransport
 
 try:
     from asyncio import timeout  # type: ignore
@@ -69,6 +70,9 @@ logger = logging.getLogger(__name__)
 
 TUploadRequest = TypeVar("TUploadRequest", ImageUploadWrite, FileUpload)
 """A single-shot upload request whose `data` field is filled to maximize throughput."""
+
+_WIREPAS_CHUNK_RETRIES: Final = 3
+_MAX_UPLOAD_REWINDS: Final = 3
 
 _UPLOAD_SLOT_DEPRECATION: Final = (
     "`slot` and `image=<bytes>` are deprecated: call `upload(firmware, image=...)`"
@@ -256,7 +260,7 @@ class SMPClient:
             async with timeout(timeout_s):
                 frame = await self._transport.send_and_receive(request.BYTES)
         except asyncio.TimeoutError:
-            timeout_message: Final = f"Timeout ({timeout_s}s) waiting for request {request}"
+            timeout_message: Final = f"Timeout ({timeout_s}s) waiting for {type(request).__name__}"
             logger.error(timeout_message)
             raise TimeoutError(timeout_message)
 
@@ -339,6 +343,9 @@ class SMPClient:
     ) -> AsyncIterator[int]:
         """Iteratively upload `firmware` as SMP image number `image`, yielding the offset.
 
+        On Wirepas a timed-out image chunk is retried up to three times. Each
+        attempt has its own timeout. Other requests are never retried here.
+
         Args:
             firmware: the `bytes` to upload
             slot: Deprecated; pass `image`.
@@ -386,62 +393,70 @@ class SMPClient:
             subsequent_timeout_s if subsequent_timeout_s is not None else self._timeout_s
         )
 
-        response = await self.request(
-            self._maximize_upload_packet(
+        wirepas = isinstance(self._transport, SMPWirepasTransport)
+        connection = self._connection_generation
+        digest = sha256(payload).digest() if use_sha else None
+        offset = 0
+        retries = 0
+        rewinds = 0
+        while True:
+            if wirepas and connection != self._connection_generation:
+                raise SMPTransportDisconnected("Wirepas session changed during upload")
+
+            # Rebuild the same chunk with a fresh sequence so that a late reply
+            # cannot acknowledge a new attempt. A server asking for offset zero
+            # needs the original image metadata, including the resume digest.
+            request = self._maximize_upload_packet(
                 ImageUploadWrite(
-                    off=0,
+                    off=offset,
                     data=b"",
-                    image=image_number,
-                    len=len(payload),
-                    sha=sha256(payload).digest() if use_sha else None,
-                    upgrade=upgrade,
+                    image=image_number if offset == 0 else None,
+                    len=len(payload) if offset == 0 else None,
+                    sha=digest if offset == 0 else None,
+                    upgrade=upgrade if offset == 0 else None,
                 ),
                 payload,
-            ),
-            timeout_s=first_timeout_s,
-        )
-
-        if error(response):
-            raise SMPUploadError(response)
-        elif success(response):
-            if response.off is None:
-                raise SMPUploadError(f"No offset received: {response=}")
-            yield response.off
-        else:
-            assert_never(response)  # pragma: no cover
-
-        # send chunks until the SMP server reports that the offset is at the end of the image
-        while response.off != len(payload):
-            response = await self.request(
-                self._maximize_upload_packet(
-                    ImageUploadWrite(
-                        off=response.off,
-                        data=b"",
-                        len=len(payload) if response.off == 0 else None,
-                        image=image_number if response.off == 0 else None,
-                        upgrade=upgrade if response.off == 0 else None,
-                    ),
-                    payload,
-                ),
-                timeout_s=subsequent_timeout_s,
             )
+            try:
+                response = await self.request(
+                    request, timeout_s=first_timeout_s if offset == 0 else subsequent_timeout_s
+                )
+            except TimeoutError:
+                if not wirepas or retries >= _WIREPAS_CHUNK_RETRIES:
+                    raise
+                retries += 1
+                logger.warning(
+                    "Retrying image offset %d after timeout (%d/%d)",
+                    offset,
+                    retries,
+                    _WIREPAS_CHUNK_RETRIES,
+                )
+                continue
+
             if error(response):
                 raise SMPUploadError(response)
-            elif success(response):
-                if response.off is None:
-                    raise SMPUploadError(f"No offset received: {response=}")
-                yield response.off
-            else:
+            if not success(response):
                 assert_never(response)  # pragma: no cover
-
-        logger.info("Upload complete")
-
-        if response.match is not None:
-            logger.info(f"Server reports {response.match=}")
-            if response.match is not True:
-                message: Final = f"Upload failed, server reported mismatched SHA256: {response}"
-                logger.error(message)
-                raise SMPUploadError(message)
+            if response.off is None:
+                raise SMPUploadError(f"No offset received: {response=}")
+            if not 0 <= response.off <= len(payload):
+                raise SMPUploadError(f"Invalid image offset {response.off}")
+            if response.match is False:
+                raise SMPUploadError(
+                    f"Upload failed, server reported mismatched SHA256: {response}"
+                )
+            if wirepas and response.off <= offset and response.off != len(payload):
+                # The device can lose its upload state. Bound restarts even
+                # when it repeatedly accepts a prefix and then forgets it.
+                rewinds += 1
+                if rewinds > _MAX_UPLOAD_REWINDS:
+                    raise SMPUploadError(f"Repeated image offset rollback to {response.off}")
+            retries = 0
+            offset = response.off
+            yield offset
+            if offset == len(payload):
+                logger.info("Upload complete")
+                return
 
     async def upload_file(
         self,

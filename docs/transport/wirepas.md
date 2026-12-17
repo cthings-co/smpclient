@@ -15,8 +15,17 @@ from smpclient.transport.wirepas import SMPWirepasTransport
 transport = SMPWirepasTransport(sink_id="sink1", csma_hops=2)
 ```
 
-The same sink handles the request and its reply. Check the device state
-before repeating an update or reset if the reply times out.
+The same sink handles the request and its reply. Set `SMPClient(..., timeout_s=15)`
+for a slower route. The initial image write allows 40 seconds by default.
+
+`SMPClient.upload()` retries each timed-out Wirepas image chunk up to three
+times. Each attempt uses a new SMP sequence number and the same offset and
+bytes. The device reports the next offset, so a lost reply can be recovered
+even if the write succeeded. Explicit device and sink errors stop the upload.
+A disconnect ends the upload. Start a new upload to resume on a new session.
+
+Other operations, including marking an image and resetting the device, are
+sent once. Check device state before repeating one after a timeout.
 
 The WMB firmware must enable its Wirepas MCUmgr transport
 (`CONFIG_MCUMGR_TRANSPORT_WIREPAS=y`). A complete request must fit in one
